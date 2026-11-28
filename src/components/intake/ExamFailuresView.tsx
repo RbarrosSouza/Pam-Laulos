@@ -24,6 +24,10 @@ function channelActivity(channel:ExamChannelActivity){
 }
 const receiptReasons:Record<string,string>={sender_review_required:'Remetente precisa de conferência',invalid_pdf_signature:'Arquivo sem assinatura PDF válida',outlook_child_unconfirmed:'Processamento precisa de confirmação',outlook_attachment_or_reservation_failed:'Não foi possível obter ou registrar o arquivo',outlook_non_pdf_review:'Formato do arquivo precisa de conferência',outlook_attachment_metadata_invalid:'Dados do anexo precisam de conferência',outlook_attachment_format_review:'Formato do arquivo precisa de conferência',source_reservation_unproven:'Não foi possível registrar a origem do arquivo',original_storage_pending:'Arquivo ainda não foi salvo',intake_receipt_unproven:'Não foi possível confirmar o processamento do arquivo',target_attachment_not_found:'Não foi possível localizar o anexo na mensagem',source_retry_unconfirmed:'Nova tentativa precisa de confirmação',child_response_uncertain:'Processamento precisa de confirmação',pdf_url_missing_or_untrusted:'Não foi possível acessar o arquivo recebido',pdf_size_invalid_or_exceeds_limit:'Arquivo com tamanho inválido ou acima do limite',pdf_metadata_mismatch:'Formato do arquivo precisa de conferência',whatsapp_media_download_failed:'Falha ao baixar o arquivo recebido',unsupported_attachment_requires_review:'Formato do arquivo precisa de conferência'}
 function issue(row:ExamFailure){
+  if(row.reason==='clinical_result_link_requires_review')return 'Confira o resultado no portal do laboratório e obtenha o PDF original.'
+  if(row.reason==='hopelab_original_pending')return 'O aviso chegou, mas a preservação do PDF original ainda não foi confirmada.'
+  if(row.reason==='hopelab_portal_returned_html')return 'O link da HopeLab abriu uma página do portal. Confira o PDF original no laboratório.'
+  if(row.reason==='hopelab_pdf_invalid_response')return 'O link da HopeLab não retornou um PDF válido.'
   if(row.row_kind==='receipt')return receiptReasons[row.reason||'']||(row.status==='failed'?'Não foi possível processar o arquivo':'Arquivo aguardando processamento')
   if(row.reason==='unreadable_file')return 'Não foi possível ler o exame ou arquivo'
   if(row.reason==='review_file')return 'Conferir conteúdo do arquivo'
@@ -40,7 +44,7 @@ export function ExamFailuresView({data,loading=false,error=false,paused=false,re
     <header className="exam-conference-header">
       <div>
         <h2 id={titleId}>Exames que precisam de atenção</h2>
-        <p>Exames com processamento ou envio ao grupo em atraso, com falha ou sem confirmação.</p>
+        <p>Resultados sem PDF confirmado e exames com pendências no processamento ou no envio ao grupo.</p>
       </div>
       {compact?<a className="exam-conference-link" href="/recebimentos">Abrir lista</a>:onRefresh&&<button type="button" className="exam-conference-button" disabled={refreshing} onClick={onRefresh}>{refreshing?'Atualizando…':'Atualizar'}</button>}
     </header>
@@ -52,18 +56,24 @@ export function ExamFailuresView({data,loading=false,error=false,paused=false,re
       </details>}
       {data.coverage_status==='not_configured'?null:data.total===0?<p className="exam-conference-message">Nenhum exame identificado precisa de atenção nesta consulta.</p>:<>
         <ul className="exam-conference-list">
-          {rows.map(row=><li key={row.row_id||row.document_id} className="exam-conference-row">
-            <div className="exam-conference-identity">
-              <p className="exam-conference-name">{row.pet_name||row.original_name||(row.row_kind==='receipt'&&row.position?`Arquivo sem nome · anexo ${row.position}`:'Arquivo sem nome')}{row.client_name?` · ${row.client_name}`:row.sender?` · ${row.sender}`:''}</p>
-              {row.pet_name&&row.original_name&&<p className="exam-conference-file">{row.original_name}</p>}
-              <p className="exam-conference-meta">{row.row_kind==='receipt'?'Arquivo recebido':row.exam_type||'Tipo a conferir'} · {row.channel==='both'?'E-mail e WhatsApp':row.channel==='whatsapp'?'WhatsApp':'E-mail'} · {formatDate(row.received_at)}</p>
-            </div>
-            <div className="exam-conference-issue">
-              <span className="exam-conference-stage">{row.issue_kind==='group'?'Envio ao grupo':'Processamento'}</span>
-              <p>{issue(row)}</p>
-            </div>
-            {row.document_id&&<a className="exam-conference-link exam-conference-open" href={intakeDocumentHref(row.document_id)!}>{['unreadable_file','review_file'].includes(row.reason||'')?'Abrir registro':'Abrir exame'}</a>}
-          </li>)}
+          {rows.map(row=>{
+            const resultLink=row.reason==='clinical_result_link_requires_review'
+            const pendingOriginal=['hopelab_original_pending','hopelab_portal_returned_html','hopelab_pdf_invalid_response'].includes(row.reason||'')
+            const needsOriginal=resultLink||pendingOriginal
+            const filename=row.position?`Arquivo sem nome · anexo ${row.position}`:'Arquivo sem nome'
+            return <li key={row.row_id||row.document_id} className="exam-conference-row">
+              <div className="exam-conference-identity">
+                <p className="exam-conference-name">{resultLink?'Resultado por link':row.pet_name||row.original_name||(pendingOriginal?'Resultado da HopeLab':filename)}{row.client_name?` · ${row.client_name}`:row.sender?` · ${row.sender}`:''}</p>
+                {row.pet_name&&row.original_name&&<p className="exam-conference-file">{row.original_name}</p>}
+                <p className="exam-conference-meta">{needsOriginal?'Aviso recebido':row.row_kind==='receipt'?'Arquivo recebido':row.exam_type||'Tipo a conferir'} · {row.channel==='both'?'E-mail e WhatsApp':row.channel==='whatsapp'?'WhatsApp':'E-mail'} · {formatDate(row.received_at)}</p>
+              </div>
+              <div className="exam-conference-issue">
+                <span className="exam-conference-stage">{needsOriginal?'Original pendente':row.issue_kind==='group'?'Envio ao grupo':'Processamento'}</span>
+                <p>{issue(row)}</p>
+              </div>
+              {row.document_id&&<a className="exam-conference-link exam-conference-open" href={intakeDocumentHref(row.document_id)!}>{pendingOriginal||['unreadable_file','review_file'].includes(row.reason||'')?'Abrir registro':'Abrir exame'}</a>}
+            </li>
+          })}
         </ul>
         {compact&&data.total>rows.length&&<a href="/recebimentos" className="exam-conference-link">Abrir lista de exames</a>}
       </>}

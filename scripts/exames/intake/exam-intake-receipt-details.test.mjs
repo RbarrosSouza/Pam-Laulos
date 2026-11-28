@@ -22,7 +22,7 @@ before(async()=>{
  ({db,role,rpc}=await collectionFixtureDB());await db.exec('RESET ROLE');
  for(const name of ['20261016000006_exam_operational_flow.sql','20261016000007_exam_clinical_group_eligibility.sql','20261016000008_exam_gmail_origin_identity.sql','20261016000009_exam_group_after_processing.sql','20261016000010_exam_group_without_identification.sql','20261016000011_exam_unique_patient_matching.sql','20261027000023_exam_intake_receipts_incidents.sql','20261027000024_exam_hopelab_notice_snapshots.sql','20261027000026_exam_intake_source_lookup.sql','20261028000030_exam_intake_pending_reconciliation.sql'])await db.exec(await readFile(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
  const helper=await readFile(new URL('../../../supabase/migrations/20261019000016_exam_hemogram_normalization.sql',import.meta.url),'utf8');await db.exec(helper.slice(helper.indexOf('CREATE FUNCTION public.exam_document_exam_component_heading'),helper.indexOf('REVOKE ALL ON FUNCTION public.exam_document_exam_component_heading')));
- for(const name of ['20261028000031_exam_intake_exam_failures.sql','20261028000035_exam_attention_scope_update.sql','20261028000036_exam_intake_gmail_part_identity.sql','20261028000037_exam_attention_unreadable_files.sql','20261028000038_exam_intake_receipt_details.sql','20261028000039_exam_attention_completed_delivery.sql'])await db.exec(await readFile(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['20261028000031_exam_intake_exam_failures.sql','20261028000035_exam_attention_scope_update.sql','20261028000036_exam_intake_gmail_part_identity.sql','20261028000037_exam_attention_unreadable_files.sql','20261028000038_exam_intake_receipt_details.sql','20261028000039_exam_attention_completed_delivery.sql','20261028000040_exam_document_deletion.sql','20261128005000_exam_attention_result_link_notices.sql'])await db.exec(await readFile(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
  await db.query('INSERT INTO auth.users(id) VALUES($1)',[member]);await db.query("INSERT INTO exam_document_member(user_id,role) VALUES($1,'admin')",[member]);
  await db.query("UPDATE exam_document_configuration SET ingestion_enabled=true,attention_cutoff=now()-interval '2 hours',attention_gmail_collector_id=$1",[collector]);await role('service_role');
  const manifest={provider:'gmail',account_id:account,scope_kind:'mailbox',policy_version:'intake_v2',sender_policy:'all',include_spam_trash:true,include_deleted:false,initial_received_from:new Date(Date.now()-7200000).toISOString(),lookback_seconds:86400};
@@ -70,4 +70,62 @@ test('unresolved discovered attachment appears only after its running sweep has 
  await memberRole();let v=await rpc('get_exam_intake_exam_failures',[100,0]);assert.equal(v.rows.filter(r=>r.row_kind==='receipt').length,1);
  await db.exec('RESET ROLE');await db.query("UPDATE exam_collection_sweep SET started_at=now()-interval '1 hour',expires_at=now()-interval '1 second' WHERE id=$1",[run.sweep_id]);
  await memberRole();v=await rpc('get_exam_intake_exam_failures',[100,0]);assert.equal(v.rows.filter(r=>r.row_kind==='receipt').length,2);
+});
+
+async function pendingOrigin(messageId,key,kind,reason){
+ await db.exec('RESET ROLE');
+ await db.query('INSERT INTO exam_collection_message(sweep_id,folder_id,message_id,intake_received_at) VALUES($1,$2,$3,$4)',[run.sweep_id,partition,messageId,at]);
+ return one("INSERT INTO exam_intake_receipt(collector_id,partition_key,message_id,attachment_id,artifact_kind,disposition,reason_code) VALUES($1,$2,$3,$4,$5,'pending',$6) RETURNING id",[collector,partition,messageId,key,kind,reason]);
+}
+
+test('recognized link-only notice reaches the existing queue and clears once its exact PDF is preserved',async()=>{
+ const key='audit-notice:metadata-only';
+ const qualified=await pendingOrigin('a1b2c399',key,'notice','clinical_result_link_requires_review');
+ const generic=await pendingOrigin('a1b2c398',key,'notice','audit_notice_requires_review');
+ await role('anon');
+ await assert.rejects(rpc('get_exam_intake_exam_failures',[100,0]));
+ await memberRole();
+ const page=await rpc('get_exam_intake_exam_failures',[100,0]);
+ const item=page.rows.find(row=>row.row_id===qualified.id);
+ assert.equal(item.reason,'clinical_result_link_requires_review');
+ assert.equal(item.document_id,null);
+ assert.equal(item.position,null);
+ assert.equal(item.pet_name,null);
+ assert(!page.rows.some(row=>row.row_id===generic.id));
+ const first=await rpc('get_exam_intake_exam_failures',[1,0]);
+ const onward=await rpc('get_exam_intake_exam_failures',[100,0,first.next_cursor.age_from,first.next_cursor.document_id]);
+ assert.deepEqual([...first.rows,...onward.rows].map(row=>row.row_id),page.rows.map(row=>row.row_id));
+
+ await role('service_role');
+ const source={channel:'email',account_id:account,message_id:'a1b2c399',attachment_id:key,
+  original_name:'portal-result.pdf',mime_type:'application/pdf',received_at:at,
+  metadata:{provider:'fixture_link',source_kind:'download_link'}};
+ const reserved=await rpc('reserve_exam_intake_source',[JSON.stringify(source)]);
+ const file={sha256:'f'.repeat(64),size_bytes:404,drive_file_id:'test-portal',drive_folder_id:'folder'};
+ const staged=await rpc('stage_exam_intake_file',[reserved.document_id,JSON.stringify(file),'worker']);
+ await rpc('confirm_exam_document_file',[staged.document_id,JSON.stringify(file),staged.lease_token]);
+ const sourceRow=await one('SELECT id FROM exam_document_source WHERE document_id=$1',[staged.document_id]);
+ await rpc('resolve_exam_intake_receipt_saved',[qualified.id,sourceRow.id,staged.document_id]);
+ await memberRole();
+ assert(!(await rpc('get_exam_intake_exam_failures',[100,0])).rows.some(row=>row.row_id===qualified.id));
+});
+
+test('known pending HopeLab original surfaces its actual record once instead of an unreadable attachment',async()=>{
+ const messageId='a1b2c397';
+ const digest='b'.repeat(64);
+ const key='hopelab-link:'+digest;
+ const receipt=await pendingOrigin(messageId,key,'download_link','original_storage_pending');
+ await role('service_role');
+ const source={channel:'email',account_id:account,message_id:messageId,attachment_id:key,
+  original_name:'Laudo HopeLab.pdf',mime_type:'application/pdf',received_at:at,
+  metadata:{provider:'hopelab_link',gmail_message_id:messageId,source_kind:'download_link',
+   hopelab_notice_protocol:'gmail_notice_link_v2',link_sha256:digest,exam_candidate:true}};
+ const reserved=await rpc('reserve_exam_intake_source',[JSON.stringify(source)]);
+ await memberRole();
+ const page=await rpc('get_exam_intake_exam_failures',[100,0]);
+ const item=page.rows.find(row=>row.document_id===reserved.document_id);
+ assert.equal(item.reason,'hopelab_original_pending');
+ assert.equal(item.row_kind,'document');
+ assert.equal(item.pet_name,null);
+ assert(!page.rows.some(row=>row.row_id===receipt.id));
 });

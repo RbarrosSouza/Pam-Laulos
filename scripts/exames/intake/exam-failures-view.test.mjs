@@ -75,3 +75,38 @@ test('missing PDF signature is described without inferring corruption',()=>{
  const pending={...row,row_kind:'receipt',row_id:'22222222-2222-4222-8222-222222222222',document_id:null,position:4,sender:null,original_name:null,pet_name:null,client_name:null,exam_type:null,issue_kind:'processing',status:'failed',reason:'invalid_pdf_signature'};
  const html=render({data:fixture({rows:[pending]})});assert.match(html,/Arquivo sem assinatura PDF válida/);assert(!html.includes('corrompido'));
 });
+
+test('result notices identify the next step without inventing a PDF or a document link',()=>{
+ const notice={...row,row_kind:'receipt',row_id:'22222222-2222-4222-8222-222222222222',document_id:null,
+  position:null,sender:null,original_name:null,pet_name:null,client_name:null,exam_type:null,
+  channel:'whatsapp',issue_kind:'processing',status:'overdue',reason:'clinical_result_link_requires_review'};
+ const data=fixture({rows:[notice]});
+ assert(view.isExamFailures(data));
+ const html=render({data});
+ assert.match(html,/Resultado por link/);
+ assert.match(html,/Aviso recebido · WhatsApp/);
+ assert.match(html,/Original pendente/);
+ assert.match(html,/Confira o resultado no portal do laboratório e obtenha o PDF original/);
+ assert(!html.includes('Arquivo recebido'));
+ assert(!html.includes('/novos-exames/'));
+});
+
+test('unconfirmed HopeLab original points to the existing record without claiming the file is unreadable',()=>{
+ const pending={...row,original_name:'Laudo HopeLab.pdf',pet_name:null,client_name:null,exam_type:null,
+  issue_kind:'processing',status:'overdue',reason:'hopelab_original_pending'};
+ const html=render({data:fixture({rows:[pending]})});
+ assert.match(html,/Aviso recebido · E-mail/);
+ assert.match(html,/a preservação do PDF original ainda não foi confirmada/);
+ assert.match(html,/Abrir registro/);
+ assert(!html.includes('Não foi possível ler'));
+});
+
+test('a HopeLab portal response shows the actual problem without describing a received file',()=>{
+ const response={...row,row_kind:'receipt',row_id:'22222222-2222-4222-8222-222222222222',document_id:null,
+  position:null,sender:null,original_name:null,pet_name:null,client_name:null,exam_type:null,
+  issue_kind:'processing',status:'failed',reason:'hopelab_portal_returned_html'};
+ const html=render({data:fixture({rows:[response]})});
+ assert.match(html,/Resultado da HopeLab/);
+ assert.match(html,/O link da HopeLab abriu uma página do portal/);
+ assert(!html.includes('Arquivo recebido'));
+});
