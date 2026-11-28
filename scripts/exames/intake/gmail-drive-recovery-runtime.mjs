@@ -27,12 +27,22 @@ export function decodeReservedDriveOriginal(bytes,origin,config) {
     throw new Error('drive_recovery_content_conflict');
   return {bytes,json:{...origin,sha256:d.sha256,sizeBytes:bytes.length,folderId:d.drive_folder_id,recoveredReservedOriginal:true}};
 }
-export const INTAKE_FAILURE_CODES=Object.freeze(['gmail_download_failed','hopelab_download_failed','inline_download_failed','inline_identity_failed','invalid_pdf_signature','original_validation_failed','drive_id_failed','drive_stage_failed','drive_lookup_failed','drive_binding_conflict','drive_create_failed','drive_upload_failed','drive_readback_failed','drive_integrity_conflict','drive_confirmation_failed','drive_recovery_lookup_failed','drive_recovery_binding_conflict','drive_recovery_content_conflict']);
-export function classifyGmailDriveFailure(value,stage) {
+export const HOPELAB_RESPONSE_FAILURE_CODES = Object.freeze([
+  'hopelab_portal_returned_html',
+  'hopelab_pdf_invalid_response',
+]);
+export const INTAKE_FAILURE_CODES=Object.freeze(['gmail_download_failed','hopelab_download_failed',...HOPELAB_RESPONSE_FAILURE_CODES,'inline_download_failed','inline_identity_failed','invalid_pdf_signature','original_validation_failed','drive_id_failed','drive_stage_failed','drive_lookup_failed','drive_binding_conflict','drive_create_failed','drive_upload_failed','drive_readback_failed','drive_integrity_conflict','drive_confirmation_failed','drive_recovery_lookup_failed','drive_recovery_binding_conflict','drive_recovery_content_conflict']);
+export function classifyGmailDriveFailure(value,stage,provider) {
   const allowed=['gmail_download_failed','hopelab_download_failed','inline_download_failed','inline_identity_failed','invalid_pdf_signature','original_validation_failed','drive_id_failed','drive_stage_failed','drive_lookup_failed','drive_binding_conflict','drive_create_failed','drive_upload_failed','drive_readback_failed','drive_integrity_conflict','drive_confirmation_failed','drive_recovery_lookup_failed','drive_recovery_binding_conflict','drive_recovery_content_conflict'];
   const text=typeof value?.error==='string'?value.error:typeof value?.error?.message==='string'?value.error.message:'';
   const exact=text.replace(/\s+\[line \d+\]$/,'');
   if(['gmail_pdf_signature_missing','hopelab_pdf_signature_missing'].includes(exact))return 'invalid_pdf_signature';
+  if (provider === 'hopelab_link' && stage === 'original_validation_failed') {
+    if (exact === 'hopelab_portal_returned_html') return exact;
+    if (['hopelab_http_response_unproven', 'hopelab_pdf_mime_unproven', 'hopelab_pdf_size_invalid'].includes(exact)) {
+      return 'hopelab_pdf_invalid_response';
+    }
+  }
   if(allowed.includes(exact))return exact;
   return allowed.includes(stage)?stage:'original_validation_failed';
 }

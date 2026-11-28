@@ -638,3 +638,19 @@ test('failure identity survives three lease/token rotations for the same event a
   const row = persisted({ ...state, releaseLease: true }, config).row, next = loadAuditState([row], config, 'close-failed-attempt', now + 5000);
   assert.equal(next.phase, 'finish'); assert.equal(next.abortIncomplete, true); assert.equal(nextAuditOperation(next, config, now + 5000).action, 'intake_finish');
 });
+
+test('HopeLab transport classification is bound to the exact message and link in the parent receipt',()=>{
+ const config={...cfg,captureAttachmentDetails:true};
+ const initial=loadAuditState([],config,'fixture-hopelab-html',now);
+ const link='hopelab-link:'+'a'.repeat(64);
+ const job={origins:[{attachment_id:link}],lookupItems:[{status:'not_found'}],unsupportedIds:[]};
+ const state={...initial,phase:'bridge',bridgeMode:'new',bridgeMessageId:'abcdef01',bridgeJob:job};
+ const op=nextAuditOperation(state,config,now);
+ for (const reason of ['hopelab_portal_returned_html','hopelab_pdf_invalid_response','hopelab_download_failed']) {
+  const response={message_id:'abcdef01',attachment_id:link,reason};
+  const classify=issue=>applyAuditResponse(op,ok({completed:false,issues:[issue]}),config,now).lookupJobs[0].bridgeIssues[0].code;
+  assert.equal(classify(response),reason);
+  assert.equal(classify({...response,attachment_id:'hopelab-link:'+'b'.repeat(64)}),'source_retry_unconfirmed');
+  assert.equal(classify({...response,message_id:'abcdef02'}),'source_retry_unconfirmed');
+ }
+});

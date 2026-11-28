@@ -40,7 +40,15 @@ if(request.collector_id!==${JSON.stringify(collectorId)}||request.account_id!==$
   swap(validation,'!source.attachment?.gmailAttachmentId', '(!source.attachment?.gmailAttachmentId && source.attachment?.partId===undefined)');
   // Do not persist arbitrary provider error text or invent a clinical diagnosis.
   // Preserve the one known signature failure explicitly for this origin.
-  node('Registrar falha de origem').parameters.jsonBody=`={{ (()=>{const signature=$json.originFailureCode==='invalid_pdf_signature';return {action:'source_error',payload:{document_id:$('Decidir recebimento').item.json.documentId,error:signature?'Arquivo sem assinatura PDF comprovada':'Não foi possível preservar o original Gmail/Drive',review_reason:signature?'Arquivo sem assinatura PDF; conferir o original':'Conferir o anexo original e a pendência de armazenamento'}};})() }}`;
+  node('Registrar falha de origem').parameters.jsonBody=`={{ (() => {
+    const signature=$json.originFailureCode==='invalid_pdf_signature';
+    const payload={
+      document_id:$('Decidir recebimento').item.json.documentId,
+      error:signature?'Arquivo sem assinatura PDF comprovada':'Não foi possível preservar o original Gmail/Drive',
+      review_reason:signature?'Arquivo sem assinatura PDF; conferir o original':'Conferir o anexo original e a pendência de armazenamento'
+    };
+    return {action:'source_error',payload};
+  })() }}`;
   const template=node('Gmail - MIME sem bytes'), inlineHttp=structuredClone(template);
   inlineHttp.id=crypto.randomUUID();inlineHttp.name='Gmail - obter bytes inline exatos';inlineHttp.position=[0,0];inlineHttp.onError='continueErrorOutput';
   const fields=depth=>{const one=n=>'partId,mimeType,filename,body(attachmentId,size,data)'+(n?',parts('+one(n-1)+')':',parts(partId)');return 'id,payload('+one(depth)+')';};

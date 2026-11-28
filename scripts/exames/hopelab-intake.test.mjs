@@ -94,7 +94,8 @@ test('two Gmail messages for one Hopelab URL reserve the same origin and skip th
 test('download requires prior reservation, bound URL, status200, PDF MIME and exact observed bytes',()=>{
  assert.equal(runtime.decodeHopelabOriginal(bytes,{...response,headers:{'Content-Type':'application/pdf; charset=binary'}},reserved(),cfg).bytes,bytes);
  for(const statusCode of [301,302,403,404,500])assert.throws(()=>runtime.decodeHopelabOriginal(bytes,{...response,statusCode},reserved(),cfg),/http_response/);
- for(const contentType of ['text/html','application/zip','application/octet-stream'])assert.throws(()=>runtime.decodeHopelabOriginal(bytes,{...response,headers:{'content-type':contentType}},reserved(),cfg),/mime/);
+ for(const contentType of ['text/html; charset=utf-8','application/xhtml+xml'])assert.throws(()=>runtime.decodeHopelabOriginal(bytes,{...response,headers:{'content-type':contentType}},reserved(),cfg),/hopelab_portal_returned_html/);
+ for(const contentType of ['application/zip','application/octet-stream'])assert.throws(()=>runtime.decodeHopelabOriginal(bytes,{...response,headers:{'content-type':contentType}},reserved(),cfg),/mime/);
  assert.throws(()=>runtime.decodeHopelabOriginal(bytes,response,origin(),cfg),/not_reserved/);
  const bad=reserved();bad.attachment.downloadUrl=url.replace('/1234/','/9876/');assert.throws(()=>runtime.decodeHopelabOriginal(bytes,response,bad,cfg),/url_mismatch/);
  assert.throws(()=>runtime.decodeHopelabOriginal(Buffer.from('<html>not a pdf</html>'),response,reserved(),cfg),/signature/);

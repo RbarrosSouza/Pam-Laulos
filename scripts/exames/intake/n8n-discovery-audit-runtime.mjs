@@ -178,11 +178,12 @@ function auditBridgeTargets(origins,items,unsupportedIds=[]) {
   }
   return [...unique.values()];
 }
-function auditBridgeIssues(context,response) {
+export function auditBridgeIssues(context,response) {
   const codes=new Set(['source_reservation_unproven','original_storage_pending','intake_receipt_unproven','target_attachment_not_found','source_retry_unconfirmed','invalid_pdf_signature']);
+  const hopeLabCodes = new Set(['hopelab_portal_returned_html', 'hopelab_pdf_invalid_response', 'hopelab_download_failed']);
   const provided=Array.isArray(response?.body?.issues)?response.body.issues.slice(0,200):[],out=[];
   for(const target of context.payload.targets){
-    const issue=provided.find(item=>item&&item.message_id===context.payload.message_id&&codes.has(item.reason)
+    const issue=provided.find(item=>item&&item.message_id===context.payload.message_id&&(codes.has(item.reason)||target.kind==='hopelab_link'&&hopeLabCodes.has(item.reason))
       && (item.reason==='target_attachment_not_found' || JSON.stringify(auditBridgeTarget(item.attachment_id))===JSON.stringify(target)));
     out.push({target,code:issue?.reason||'source_retry_unconfirmed'});
   }

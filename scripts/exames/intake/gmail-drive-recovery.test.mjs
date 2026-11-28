@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import crypto from 'node:crypto';import vm from 'node:vm';
 import {buildWorkflows} from '../operacional-build.mjs';
-import {buildGmailDriveRecoveryCandidate} from './gmail-drive-recovery-build.mjs';
+import {buildGmailDriveRecoveryCandidate,patchPublishedGmailHopeLabReceipts} from './gmail-drive-recovery-build.mjs';
 import {canRecoverReservedDrive,inspectReservedDrive,decodeReservedDriveOriginal,classifyGmailDriveFailure} from './gmail-drive-recovery-runtime.mjs';
 const bytes=Buffer.from('%PDF-1.4\nFICTITIOUS ORIGINAL A\n%%EOF'),regenerated=Buffer.from('%PDF-1.4\nFICTITIOUS REGENERATION B\n%%EOF');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
@@ -8,7 +8,7 @@ const docId='11111111-1111-4111-a111-111111111111';
 const origin=(id=docId)=>({documentId:id,skip:false,message:{id:'abcdef01'},attachment:{gmailAttachmentId:'fixture',size:bytes.length},source:{message_id:'abcdef01',metadata:{provider:'gmail'},original_name:'fixture.pdf',attachment_id:'part-'+id},reservation:{document_id:id,document:{id,file_status:'failed',drive_file_id:'drive-'+id,drive_folder_id:'folder',sha256:hash(bytes),size_bytes:bytes.length}}});
 const metadata=o=>({statusCode:200,body:{id:o.reservation.document.drive_file_id,mimeType:'application/pdf',trashed:false,ownedByMe:true,shared:false,parents:['folder'],size:String(bytes.length),appProperties:{exam_document_id:o.documentId,sha256:hash(bytes)}}});
 const evalNode=async(w,name,json,o,pdf=bytes)=>{
- const n=w.nodes.find(n=>n.name===name);return new vm.Script('(async function(){'+n.parameters.jsCode+'}).call(this)').runInNewContext({Buffer,require:()=>crypto,$json:json,$input:{first:()=>({json,binary:{data:{fixture:true}}})},$:name=>({first:()=>({json:{maxBytes:20971520}}),item:{json:o}}),helpers:{getBinaryDataBuffer:async()=>pdf,prepareBinaryData:async(b,name,mime)=>({data:Buffer.from(b),fileName:name,mimeType:mime})}});
+ const n=w.nodes.find(n=>n.name===name);return new vm.Script('(async function(){'+n.parameters.jsCode+'}).call(this)').runInNewContext({Buffer,require:()=>crypto,$json:json,$input:{first:()=>({json,binary:{data:{fixture:true}}})},$:name=>({first:()=>({json:{maxBytes:20971520,driveFolderId:'fixture-folder'}}),item:{json:o}}),helpers:{getBinaryDataBuffer:async()=>pdf,prepareBinaryData:async(b,name,mime)=>({data:Buffer.from(b),fileName:name,mimeType:mime})}});
 };
 
 test('lost Drive confirmation reconciles original A before mutable Hopelab can return B',async()=>{
@@ -68,4 +68,47 @@ test('backoff is pending without source_failed or provider work, not a fake save
  const receiptNode=workflow.nodes.find(n=>n.name==='Próximo anexo');const code=receiptNode.parameters.jsCode;
  const receipt=await new vm.Script('(async()=>{'+code+'})()').runInNewContext({$input:{all:()=>decision},$:()=>({item:{json:o}})});
  assert.equal(receipt[0].json.disposition,'pending');assert.equal(receipt[0].json.reason,'primary_deferred');
+});
+
+test('HTML and wrong MIME remain pending through the current HopeLab child and its retry cooldown',async()=>{
+ const {intake}=await buildWorkflows();
+ intake.nodes=intake.nodes.filter(node=>!node.type.endsWith('.scheduleTrigger')&&!node.type.endsWith('.manualTrigger'));
+ intake.nodes.push({id:'fixture-trigger',name:'Receber mensagem prospectiva',type:'n8n-nodes-base.executeWorkflowTrigger',position:[0,0],parameters:{}},
+   {id:'fixture-preserve',name:'Preservar falha exata para recibo',type:'n8n-nodes-base.code',position:[0,0],parameters:{jsCode:'return [];'}});
+ const {workflow}=buildGmailDriveRecoveryCandidate(intake);
+ // Simulate the deployed pre-change receipt layout without changing its identity.
+ const published=structuredClone(workflow),next=published.nodes.find(node=>node.name==='Próximo anexo');
+ next.parameters.jsCode=next.parameters.jsCode.replace(/  if \(disposition === 'pending' && !origin\.missing && source\.metadata\?\.provider === 'hopelab_link'\) \{[\s\S]*?^  \}\n/m,'');
+ const patched=patchPublishedGmailHopeLabReceipts(published);
+ assert.deepEqual(patched.connections,published.connections);
+ assert.deepEqual(patched.settings,published.settings);
+ const unchanged=published.nodes.filter(node=>!['Validar bytes e SHA-256','Identificar falha exata de origem','Registrar falha de origem','Próximo anexo'].includes(node.name));
+ for (const node of unchanged) assert.deepEqual(patched.nodes.find(item=>item.id===node.id),node);
+ const url='https://hopelab.exames.vet.br/laudos/download/123/456/'+'a'.repeat(32)+'/'+'b'.repeat(32);
+ const digest=hash(url),id='hopelab-link:'+digest;
+ const hop={...origin(),attachment:{downloadUrl:url},messageAttachmentCount:1,source:{message_id:'abcdef01',attachment_id:id,original_name:'Laudo HopeLab.pdf',metadata:{provider:'hopelab_link',link_sha256:digest}}};
+ const readReceipt=(json,exactOrigin=hop)=>new vm.Script('(async()=>{'+patched.nodes.find(node=>node.name==='Próximo anexo').parameters.jsCode+'})()')
+   .runInNewContext({$input:{all:()=>[{json}]},$:()=>({item:{json:exactOrigin}})});
+ for(const [mime,error,expected] of [['text/html; charset=utf-8','hopelab_portal_returned_html','hopelab_portal_returned_html'],['application/zip','hopelab_pdf_mime_unproven','hopelab_pdf_invalid_response']]) {
+   await assert.rejects(evalNode(patched,'Validar bytes e SHA-256',{statusCode:200,headers:{'content-type':mime}},hop,Buffer.from('<html>private provider body</html>')),new RegExp(error));
+   const result=await evalNode(patched,'Identificar falha exata de origem',{error:{message:error+' [line 12]'},originFailureStage:'original_validation_failed'},hop);
+   assert.equal(result[0].json.originFailureCode,expected);
+   assert(!JSON.stringify(result).includes('private'));
+   const expression=patched.nodes.find(node=>node.name==='Registrar falha de origem').parameters.jsonBody.slice(3,-2);
+   assert.doesNotMatch(expression,/\}\}/,'n8n ends expression at the first closing brace pair');
+   const request=new vm.Script(expression).runInNewContext({$json:result[0].json,$:()=>({item:{json:hop}})});
+   assert.equal(request.action,'source_error');
+   assert.equal(request.payload.document_id,docId);
+   assert.equal(request.payload.error,'Gmail/Drive ['+expected+']');
+   assert(!JSON.stringify(request).includes(url));
+   const [receipt]=await readReceipt({pending:true,failureReason:expected});
+   assert.equal(receipt.json.reason,expected);
+   assert.equal(receipt.json.disposition,'pending');
+   const [deferred]=await readReceipt({pending:true,reservation:{intake_retry:{deferred:true,reason_code:expected}}});
+   assert.equal(deferred.json.reason,expected);
+   const [generic]=await readReceipt({pending:true,failureReason:expected},origin());
+   assert.notEqual(generic.json.reason,expected);
+ }
+ const [saved]=await evalNode(patched,'Validar bytes e SHA-256',{statusCode:200,headers:{'Content-Type':'application/pdf'}},hop,bytes);
+ assert.equal(saved.json.sha256,hash(bytes));
 });
