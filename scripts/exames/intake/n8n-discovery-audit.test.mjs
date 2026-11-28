@@ -225,6 +225,32 @@ test('no-PDF metadata stays as an explicit review notice; lack of subject or kno
   assert(result.events.some(event => event.code === 'audit_notice_requires_review'));
 });
 
+test('PetGenoma result mail without a PDF keeps one actionable notice without opening the portal', async () => {
+  for (const [from, subject, attachment, expected] of [
+    ['PetGenoma <atendimento@petgenoma.com.br>', 'Resultado disponível!', null, 'clinical'],
+    ['atendimento@petgenoma.com.br', 'Resultado disponível!', 'logo.png', 'attachment'],
+    ['atendimento@petgenoma.com.br', 'Resultado disponível!', 'resultado.pdf', 'attachment'],
+    ['atendimento@petgenoma.com.br', 'Promoção!', null, 'generic'],
+    ['atendimento@petgenoma.com.br.example.invalid', 'Resultado disponível!', null, 'generic'],
+  ]) {
+    const mail = gmailMetadata('abcdef01', 0);
+    mail.payload.headers = [{name: 'From', value: from}, {name: 'Subject', value: subject}];
+    if (attachment) mail.payload.parts.push({partId: '1', filename: attachment,
+      mimeType: attachment.endsWith('.pdf') ? 'application/pdf' : 'image/png', body: {attachmentId: 'part1', size: 12}});
+    const result = await simulate(cfg, async op => op.state.phase === 'gmail_list'
+      ? ok({messages: [{id: mail.id}]}) : ok(mail));
+    const outcomes = result.events.filter(event => event.kind === 'origin_outcome');
+    const notices = outcomes.filter(event => event.attachment_id === 'audit-notice:metadata-only');
+    assert.equal(notices.length, expected === 'attachment' ? 0 : 1);
+    if (notices.length) {
+      assert.equal(notices[0].code, expected === 'clinical' ? 'clinical_result_link_requires_review' : 'audit_notice_requires_review');
+      assert.equal(notices[0].disposition, 'pending');
+    }
+    assert(!JSON.stringify(result.events).includes(subject));
+    assert(!result.requests.some(op => op.state.phase === 'gmail_notice_body' || op.target === 'bridge'));
+  }
+});
+
 test('a failed metadata item records a failure receipt and continues to the remaining message', async () => {
   const result = await simulate(cfg, async operation => {
     if (operation.state.phase === 'gmail_list') return ok({ messages: [{ id: 'abcdef01' }, { id: 'abcdef02' }] });
