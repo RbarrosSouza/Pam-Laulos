@@ -115,6 +115,78 @@ test('unknown sender and uncertain conversation stay pending for review without 
  assert.equal(d.events.at(-1).disposition,'pending');assert.equal(d.events.at(-1).code,'sender_review_required');assert.notEqual(d.ctx.target,'bridge');
  const ctx=nextAuditOperation(start(),cfg,now);state=applyAuditFailure(ctx,'INTAKE_AUDIT_MESSAGE_PAGE_INVALID',now);d=drain(state);assert.equal(d.events[0].kind,'failure');assert.equal(d.ctx.target,'stop');
 });
+
+const hertzFixtureLink='https://app.hertzlaudos.com/external/exam/801234';
+const noticeKey='audit-notice:metadata-only';
+function inspectIncomingFixture(content, messageOverrides={}, policy='approved'){
+ const state={...start(),phase:'chatwoot_messages',conversationIds:['3'],conversationPolicies:{'3':policy},cursor:null};
+ return drain(apply(state,{payload:[{
+  id:44,conversation_id:3,message_type:'incoming',private:false,created_at:'2026-10-28T11:00:00.000Z',
+  content,attachments:[],...messageOverrides,
+ }]}));
+}
+function lookupFixtureResult(ctx,item){
+ return drain(applyAuditResponse(ctx,{statusCode:200,body:lookup([item])},cfg,now));
+}
+
+test('a recognized Hertz link keeps the existing receipt identity and records a sanitized clinical review',()=>{
+ const message=`Laudo concluído\n<a href="${hertzFixtureLink}">Ver laudo</a>\n${hertzFixtureLink}.`;
+ const {ctx}=inspectIncomingFixture(message);
+ assert.equal(ctx.action,'intake_lookup_source');
+ assert.equal(ctx.payload.identities[0].attachment_id,noticeKey);
+ const d=lookupFixtureResult(ctx,missing(44,noticeKey));
+ assert.deepEqual(d.events.find(e=>e.kind==='origins_declared').origins,[{attachment_id:noticeKey,artifact_kind:'notice'}]);
+ const outcome=d.events.find(e=>e.kind==='origin_outcome');
+ assert.equal(outcome.disposition,'pending');
+ assert.equal(outcome.code,'clinical_result_link_requires_review');
+ assert.notEqual(d.ctx.target,'bridge');
+ assert(!JSON.stringify(d).includes(hertzFixtureLink));
+ assert(!JSON.stringify(d).includes('801234'));
+});
+
+test('a saved exact Hertz source wins over the pending clinical review signal',()=>{
+ const {ctx}=inspectIncomingFixture(hertzFixtureLink);
+ const d=lookupFixtureResult(ctx,saved(44,noticeKey));
+ const outcome=d.events.find(e=>e.kind==='origin_outcome');
+ assert.equal(outcome.disposition,'saved');assert.equal(outcome.code,undefined);
+ assert.equal(outcome.attachment_id,noticeKey);
+ assert.notEqual(d.ctx.target,'bridge');
+});
+
+test('ambiguous or untrusted links stay generic and unapproved senders keep their review policy',()=>{
+ const malformed=[
+  'https://app.hertzlaudos.com.evil.invalid/external/exam/801234',
+  'https://app.hertzlaudos.com@evil.invalid/external/exam/801234',
+  'https://external.example.invalid/?next='+hertzFixtureLink,
+  hertzFixtureLink+'/preview',
+  hertzFixtureLink+'.evil',
+  hertzFixtureLink+'?extra=1',
+  hertzFixtureLink.replace('https','http'),
+  hertzFixtureLink+' '+hertzFixtureLink.replace('801234','801235'),
+ ];
+ for(const content of malformed){
+  const {ctx}=inspectIncomingFixture(content);
+  const d=lookupFixtureResult(ctx,missing(44,noticeKey));
+  assert.equal(d.events.find(e=>e.kind==='origin_outcome').code,'audit_notice_requires_review');
+  assert.notEqual(d.ctx.target,'bridge');
+ }
+ const {ctx}=inspectIncomingFixture(hertzFixtureLink,{},'review');
+ assert.equal(lookupFixtureResult(ctx,missing(44,noticeKey)).events.at(-1).code,'sender_review_required');
+});
+
+test('Hertz links do not change attachment processing or include private, outgoing, and old messages',()=>{
+ const mixed=inspectIncomingFixture(hertzFixtureLink,{attachments:[{id:600,content_type:'application/pdf'}]});
+ assert.deepEqual(mixed.ctx.payload.identities.map(x=>x.attachment_id),['chatwoot-attachment:600']);
+ const attachment=lookupFixtureResult(mixed.ctx,missing(44,'chatwoot-attachment:600'));
+ assert.equal(attachment.ctx.target,'bridge');
+ assert.deepEqual(attachment.ctx.payload.attachment_ids,['chatwoot-attachment:600']);
+ for(const overrides of [{private:true},{message_type:'outgoing'},{created_at:'2026-10-28T09:00:00.000Z'}]){
+  const result=inspectIncomingFixture(hertzFixtureLink,overrides);
+  assert.notEqual(result.ctx.action,'intake_lookup_source');
+  assert(!result.events.some(e=>e.code==='clinical_result_link_requires_review'));
+ }
+});
+
 test('duplicate provider message IDs fail explicitly even when outside the activation window',()=>{
  const state={...start(),phase:'chatwoot_messages',conversationIds:['3'],conversationPolicies:{'3':'approved'},cursor:null};
  const ctx=nextAuditOperation(state,cfg,now),old={id:8,conversation_id:3,message_type:'incoming',private:false,created_at:'2026-10-28T09:00:00.000Z'};

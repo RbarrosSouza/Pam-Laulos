@@ -249,6 +249,17 @@ function auditMessageEvents(state, { partitionKey, messageId, receivedAt, origin
   return events;
 }
 
+function hasSingleHertzReportLink(content) {
+  if (typeof content !== 'string' || content.length > 65536) return false;
+  const reportIds = new Set();
+  for (const [, url] of content.matchAll(/(?:^|[\s<"'(\[])(https:\/\/[^\s<>"')\]}]+)/g)) {
+    const match = /^https:\/\/app\.hertzlaudos\.com\/external\/exam\/([1-9]\d{0,11})[.,;!]*$/.exec(url);
+    if (match) reportIds.add(match[1]);
+    if (reportIds.size > 1) return false;
+  }
+  return reportIds.size === 1;
+}
+
 function auditLookupJobs(state, jobs, afterPhase) {
   state.lookupJobs = jobs;
   state.afterLookup = afterPhase;
@@ -569,7 +580,9 @@ export function applyAuditResponse(context, response, cfg, now) {
       if (!Number.isFinite(time)) throw new Error('INTAKE_AUDIT_MESSAGE_TIME_INVALID');
       const inWindow = time >= Date.parse(state.receivedFrom) && time < Date.parse(state.receivedThrough);
       const incoming = [0, 'incoming'].includes(row.message_type) && row.private === false;
+      const approved=state.conversationPolicies?.[conversation]==='approved';
       const origins = [], attachmentDetails={};
+      let reviewCode=approved?null:'sender_review_required';
       if (inWindow && incoming) {
         if (row.attachments !== undefined && (!Array.isArray(row.attachments) || row.attachments.length > 200)) throw new Error('INTAKE_AUDIT_ATTACHMENTS_INVALID');
         for (const [position,attachment] of (row.attachments || []).entries()) {
@@ -580,11 +593,13 @@ export function applyAuditResponse(context, response, cfg, now) {
           attachmentDetails[attachmentId]={position:position+1,display_name:safe(attachment.file_name||attachment.filename||attachment.name||attachment.fallback_title,200),mime_type:safe(attachment.content_type||attachment.mime_type,100),sender:null};
         }
         if (new Set(origins.map(origin => origin.attachment_id)).size !== origins.length) throw new Error('INTAKE_AUDIT_ATTACHMENT_ID_DUPLICATE');
-        if (!origins.length) origins.push({ attachment_id: 'audit-notice:metadata-only', artifact_kind: 'notice' });
+        if (!origins.length) {
+          origins.push({ attachment_id: 'audit-notice:metadata-only', artifact_kind: 'notice' });
+          if (approved && hasSingleHertzReportLink(row.content)) reviewCode='clinical_result_link_requires_review';
+        }
       }
-      const approved=state.conversationPolicies?.[conversation]==='approved';
       jobs.push({ partitionKey: 'conversation:' + conversation, messageId: String(row.id), receivedAt: new Date(time).toISOString(), origins, attachmentDetails,unsupportedIds:[],bridgeEligible:approved,
-        ...(!approved?{reviewCode:'sender_review_required'}:{}),
+        ...(reviewCode?{reviewCode}:{}),
         policyCode: inWindow ? 'not_external_incoming_message' : 'outside_received_window' });
     }
     result.cursor = next;
