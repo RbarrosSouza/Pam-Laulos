@@ -22,7 +22,7 @@ before(async()=>{
  ({db,role,rpc}=await collectionFixtureDB());await db.exec('RESET ROLE');
  for(const name of ['20261016000006_exam_operational_flow.sql','20261016000007_exam_clinical_group_eligibility.sql','20261016000008_exam_gmail_origin_identity.sql','20261016000009_exam_group_after_processing.sql','20261016000010_exam_group_without_identification.sql','20261016000011_exam_unique_patient_matching.sql','20261027000023_exam_intake_receipts_incidents.sql','20261027000024_exam_hopelab_notice_snapshots.sql','20261027000026_exam_intake_source_lookup.sql','20261028000030_exam_intake_pending_reconciliation.sql'])await db.exec(await readFile(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
  const helper=await readFile(new URL('../../../supabase/migrations/20261019000016_exam_hemogram_normalization.sql',import.meta.url),'utf8');await db.exec(helper.slice(helper.indexOf('CREATE FUNCTION public.exam_document_exam_component_heading'),helper.indexOf('REVOKE ALL ON FUNCTION public.exam_document_exam_component_heading')));
- for(const name of ['20261028000031_exam_intake_exam_failures.sql','20261028000035_exam_attention_scope_update.sql','20261028000036_exam_intake_gmail_part_identity.sql','20261028000037_exam_attention_unreadable_files.sql','20261028000038_exam_intake_receipt_details.sql','20261028000039_exam_attention_completed_delivery.sql','20261028000040_exam_document_deletion.sql','20261128005000_exam_attention_result_link_notices.sql'])await db.exec(await readFile(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['20261028000031_exam_intake_exam_failures.sql','20261028000035_exam_attention_scope_update.sql','20261028000036_exam_intake_gmail_part_identity.sql','20261028000037_exam_attention_unreadable_files.sql','20261028000038_exam_intake_receipt_details.sql','20261028000039_exam_attention_completed_delivery.sql','20261028000040_exam_document_deletion.sql','20261104000047_exam_gmail_drive_retry_policy.sql','20261128005000_exam_attention_result_link_notices.sql','20261128010000_exam_hopelab_portal_failure_reasons.sql','20261128020000_exam_attention_hopelab_retry_reason.sql'])await db.exec(await readFile(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
  await db.query('INSERT INTO auth.users(id) VALUES($1)',[member]);await db.query("INSERT INTO exam_document_member(user_id,role) VALUES($1,'admin')",[member]);
  await db.query("UPDATE exam_document_configuration SET ingestion_enabled=true,attention_cutoff=now()-interval '2 hours',attention_gmail_collector_id=$1",[collector]);await role('service_role');
  const manifest={provider:'gmail',account_id:account,scope_kind:'mailbox',policy_version:'intake_v2',sender_policy:'all',include_spam_trash:true,include_deleted:false,initial_received_from:new Date(Date.now()-7200000).toISOString(),lookback_seconds:86400};
@@ -128,4 +128,34 @@ test('known pending HopeLab original surfaces its actual record once instead of 
  assert.equal(item.row_kind,'document');
  assert.equal(item.pet_name,null);
  assert(!page.rows.some(row=>row.row_id===receipt.id));
+});
+
+
+test('failed HopeLab canonical row shows only verified portal retry codes and folds its pending receipt',async()=>{
+ const messageId='a1b2c396';
+ const digest='c'.repeat(64);
+ const key='hopelab-link:'+digest;
+ const receipt=await pendingOrigin(messageId,key,'download_link','original_storage_pending');
+ await role('service_role');
+ const reserved=await rpc('reserve_exam_intake_source',[JSON.stringify({
+  channel:'email',account_id:account,message_id:messageId,attachment_id:key,
+  received_at:at,original_name:'Fixture HopeLab.pdf',mime_type:'application/pdf',
+  metadata:{provider:'hopelab_link',gmail_message_id:messageId,source_kind:'download_link',
+   hopelab_notice_protocol:'gmail_notice_link_v2',link_sha256:digest,exam_candidate:true,mime_type:'application/pdf'}
+ })]);
+ for(const [code,expected] of [
+  ['hopelab_portal_returned_html','hopelab_portal_returned_html'],
+  ['hopelab_pdf_invalid_response','hopelab_pdf_invalid_response'],
+  ['drive_upload_failed','unreadable_file']
+ ]){
+  await role('service_role');
+  await rpc('record_exam_document_source_error',[reserved.document_id,'Gmail/Drive ['+code+']']);
+  await memberRole();
+  const {rows}=await rpc('get_exam_intake_exam_failures',[100,0]);
+  const matches=rows.filter(row=>row.document_id===reserved.document_id || row.row_id===receipt.id);
+  assert.equal(matches.length,1);
+  assert.equal(matches[0].row_kind,'document');
+  assert.equal(matches[0].status,'failed');
+  assert.equal(matches[0].reason,expected);
+ }
 });
