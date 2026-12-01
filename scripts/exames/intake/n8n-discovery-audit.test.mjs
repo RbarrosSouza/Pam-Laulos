@@ -225,6 +225,32 @@ test('no-PDF metadata stays as an explicit review notice; lack of subject or kno
   assert(result.events.some(event => event.code === 'audit_notice_requires_review'));
 });
 
+test('PetGenoma result mail without a PDF keeps one actionable notice without opening the portal', async () => {
+  for (const [from, subject, attachment, expected] of [
+    ['PetGenoma <atendimento@petgenoma.com.br>', 'Resultado disponível!', null, 'clinical'],
+    ['atendimento@petgenoma.com.br', 'Resultado disponível!', 'logo.png', 'attachment'],
+    ['atendimento@petgenoma.com.br', 'Resultado disponível!', 'resultado.pdf', 'attachment'],
+    ['atendimento@petgenoma.com.br', 'Promoção!', null, 'generic'],
+    ['atendimento@petgenoma.com.br.example.invalid', 'Resultado disponível!', null, 'generic'],
+  ]) {
+    const mail = gmailMetadata('abcdef01', 0);
+    mail.payload.headers = [{name: 'From', value: from}, {name: 'Subject', value: subject}];
+    if (attachment) mail.payload.parts.push({partId: '1', filename: attachment,
+      mimeType: attachment.endsWith('.pdf') ? 'application/pdf' : 'image/png', body: {attachmentId: 'part1', size: 12}});
+    const result = await simulate(cfg, async op => op.state.phase === 'gmail_list'
+      ? ok({messages: [{id: mail.id}]}) : ok(mail));
+    const outcomes = result.events.filter(event => event.kind === 'origin_outcome');
+    const notices = outcomes.filter(event => event.attachment_id === 'audit-notice:metadata-only');
+    assert.equal(notices.length, expected === 'attachment' ? 0 : 1);
+    if (notices.length) {
+      assert.equal(notices[0].code, expected === 'clinical' ? 'clinical_result_link_requires_review' : 'audit_notice_requires_review');
+      assert.equal(notices[0].disposition, 'pending');
+    }
+    assert(!JSON.stringify(result.events).includes(subject));
+    assert(!result.requests.some(op => op.state.phase === 'gmail_notice_body' || op.target === 'bridge'));
+  }
+});
+
 test('a failed metadata item records a failure receipt and continues to the remaining message', async () => {
   const result = await simulate(cfg, async operation => {
     if (operation.state.phase === 'gmail_list') return ok({ messages: [{ id: 'abcdef01' }, { id: 'abcdef02' }] });
@@ -611,4 +637,20 @@ test('failure identity survives three lease/token rotations for the same event a
   assert.deepEqual(counts, [1, 2, 3]);
   const row = persisted({ ...state, releaseLease: true }, config).row, next = loadAuditState([row], config, 'close-failed-attempt', now + 5000);
   assert.equal(next.phase, 'finish'); assert.equal(next.abortIncomplete, true); assert.equal(nextAuditOperation(next, config, now + 5000).action, 'intake_finish');
+});
+
+test('HopeLab transport classification is bound to the exact message and link in the parent receipt',()=>{
+ const config={...cfg,captureAttachmentDetails:true};
+ const initial=loadAuditState([],config,'fixture-hopelab-html',now);
+ const link='hopelab-link:'+'a'.repeat(64);
+ const job={origins:[{attachment_id:link}],lookupItems:[{status:'not_found'}],unsupportedIds:[]};
+ const state={...initial,phase:'bridge',bridgeMode:'new',bridgeMessageId:'abcdef01',bridgeJob:job};
+ const op=nextAuditOperation(state,config,now);
+ for (const reason of ['hopelab_portal_returned_html','hopelab_pdf_invalid_response','hopelab_download_failed']) {
+  const response={message_id:'abcdef01',attachment_id:link,reason};
+  const classify=issue=>applyAuditResponse(op,ok({completed:false,issues:[issue]}),config,now).lookupJobs[0].bridgeIssues[0].code;
+  assert.equal(classify(response),reason);
+  assert.equal(classify({...response,attachment_id:'hopelab-link:'+'b'.repeat(64)}),'source_retry_unconfirmed');
+  assert.equal(classify({...response,message_id:'abcdef02'}),'source_retry_unconfirmed');
+ }
 });

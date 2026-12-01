@@ -127,7 +127,7 @@ Deno.serve(async (req: Request) => {
       }
       return data;
     }
-    async function committed(actionName: string, result: unknown) {
+    async function committed(actionName: string, result: unknown, status = 200) {
       const targets = examPipelineWakeupStages(actionName, payload, result);
       if (targets.length) {
         const wakeup = dispatchExamPipelineWakeups(targets, workerKey, rpc).then(summary => {
@@ -137,7 +137,7 @@ Deno.serve(async (req: Request) => {
         if (runtime?.waitUntil) runtime.waitUntil(wakeup);
         else await wakeup;
       }
-      return response(result);
+      return response(result, status);
     }
     if (pipelineActions.has(action)) return committed(action, await runPipelineAction(action, payload, rpc, { uuid, hash: sha256 }));
     if (jevObserverActions.has(action)) return response(await runJevObserverAction(action, payload, rpc, uuid));
@@ -278,10 +278,29 @@ Deno.serve(async (req: Request) => {
         : await rpc("reserve_exam_pipeline_tasks", { p_destination: String(payload.destination), p_worker: String(payload.worker), p_worker_lease_token: uuid(payload.worker_lease_token), p_limit: Number(payload.limit ?? 1) }));
       case "task_result": return committed(action, await rpc("complete_exam_document_delivery", { p_delivery_id: uuid(payload.delivery_id), p_lease_token: uuid(payload.lease_token), p_outcome: plain(payload.outcome) }));
       case "reconcile": return response(await rpc("reconcile_exam_document_tasks", {}));
-      case "source_error": return response(await rpc("record_exam_document_source_error", {
-        p_document_id: uuid(payload.document_id), p_error: String(payload.error || "Falha na obtenção do arquivo"),
-        p_review_reason: payload.review_reason ? String(payload.review_reason) : null,
-      }));
+      case "source_error": {
+        const docId = uuid(payload.document_id);
+        const result = await rpc("record_exam_document_source_error", {
+          p_document_id: docId, p_error: String(payload.error || "Falha na obtenção do arquivo"),
+          p_review_reason: payload.review_reason ? String(payload.review_reason) : null,
+        });
+        if (typeof payload.hopelab_download_url === "string") {
+          const candidate = payload.hopelab_download_url.trim().toLowerCase();
+          if (/^https:\/\/hopelab\.exames\.vet\.br\/laudos\/download\/\d{1,10}\/\d{1,10}\/[a-f0-9]{32}\/[a-f0-9]{32}$/.test(candidate)) {
+            try {
+              const linkHash = await sha256(new TextEncoder().encode(candidate).buffer as ArrayBuffer);
+              await rpc("save_exam_hopelab_download_link", {
+                p_document_id: docId,
+                p_download_url: candidate,
+                p_link_sha256: linkHash,
+              });
+            } catch {
+              // Best-effort link preservation must never break source error recording.
+            }
+          }
+        }
+        return response(result);
+      }
       case "file": {
         const doc = await document(payload.document_id);
         const bytes = await readDocumentBytes(service, doc);
@@ -309,22 +328,36 @@ Deno.serve(async (req: Request) => {
         // File extensions/MIME alone are not evidence of a PDF; preserve only supported PDF input here.
         if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") error("O arquivo enviado não contém um PDF válido");
         const hash = await sha256(bytes);
-        const source = await rpc("reserve_exam_document_source", { p_source: { channel: "manual", account_id: userId,
-          message_id: String(payload.message_id || crypto.randomUUID()), attachment_id: hash, original_name: file.name,
-          mime_type: "application/pdf", metadata: { uploaded_by: userId } } });
-        const stagePath = `${source.document_id}/original.pdf`;
-        const staged = await rpc("stage_exam_document_file", { p_document_id: source.document_id, p_worker: `manual:${userId}`,
-          p_file: { sha256: hash, size_bytes: file.size, staging_bucket: "exam_documents_staging", staging_path: stagePath } });
+        const targetDocumentId = payload.target_document_id != null && payload.target_document_id !== "" ? uuid(payload.target_document_id) : null;
+        let sourceDocumentId: string;
+        let staged: Json;
+        if (targetDocumentId) {
+          sourceDocumentId = targetDocumentId;
+          staged = await rpc("attach_exam_manual_upload", {
+            p_document_id: targetDocumentId,
+            p_actor: userId,
+            p_file: { sha256: hash, size_bytes: file.size, original_name: file.name },
+          });
+        } else {
+          const source = await rpc("reserve_exam_document_source", { p_source: { channel: "manual", account_id: userId,
+            message_id: String(payload.message_id || crypto.randomUUID()), attachment_id: hash, original_name: file.name,
+            mime_type: "application/pdf", metadata: { uploaded_by: userId } } });
+          sourceDocumentId = String(source.document_id);
+          const stagePath = `${sourceDocumentId}/original.pdf`;
+          staged = await rpc("stage_exam_document_file", { p_document_id: sourceDocumentId, p_worker: `manual:${userId}`,
+            p_file: { sha256: hash, size_bytes: file.size, staging_bucket: "exam_documents_staging", staging_path: stagePath } });
+        }
+        const stagedDoc = plain(staged.document);
         if (staged.excluded === true) error("Este arquivo corresponde a uma ficha excluída e não foi importado", 409);
-        if (staged.document.file_status !== "saved" && staged.claimed) {
-          const canonicalStagePath = String(staged.document.staging_path);
+        if (stagedDoc.file_status !== "saved" && staged.claimed) {
+          const canonicalStagePath = String(stagedDoc.staging_path);
           const { error: uploadError } = await service.storage.from("exam_documents_staging").upload(canonicalStagePath, bytes, { contentType: "application/pdf", upsert: false });
           if (uploadError && String(uploadError.statusCode) !== '409') {
             await service.from("exam_document_delivery").update({ status: "failed", lease_until: null, last_error: "STAGING_UPLOAD_FAILED", next_attempt_at: new Date().toISOString() })
               .eq("id", staged.delivery_id).eq("lease_token", staged.lease_token);
             error("Upload temporário falhou; mantenha o arquivo e tente novamente", 503);
           }
-          const verified = await readDocumentBytes(service, staged.document);
+          const verified = await readDocumentBytes(service, stagedDoc);
           if (verified.byteLength !== file.size) error("Upload temporário sem confirmação", 503);
           const { error: releaseError } = await service.from("exam_document_delivery").update({ status: "pending", attempts: 0, lease_until: null, worker: null })
             .eq("id", staged.delivery_id).eq("lease_token", staged.lease_token);
@@ -332,11 +365,17 @@ Deno.serve(async (req: Request) => {
         }
         // A second upload must not report success merely because another worker holds
         // a lease. Verify that its bytes already exist; otherwise the caller keeps its File.
-        if (staged.document.file_status !== "saved" && !staged.claimed) await readDocumentBytes(service, staged.document);
+        if (stagedDoc.file_status !== "saved" && !staged.claimed) await readDocumentBytes(service, stagedDoc);
         const { error: logError } = await service.from("exam_document_event").insert({ document_id: staged.document_id, event_type: "manual_uploaded", actor_id: userId,
-          details: { sha256: hash, size_bytes: file.size, duplicate: staged.document_id !== source.document_id } });
+          details: { sha256: hash, size_bytes: file.size, duplicate: staged.document_id !== sourceDocumentId, ...(targetDocumentId ? { attached_to_document_id: targetDocumentId } : {}) } });
         if (logError) error("Arquivo salvo; registro de auditoria pendente", 503);
-        return response({ document_id: staged.document_id, duplicate: staged.document_id !== source.document_id, document: await document(staged.document_id), drive_pending: staged.document.file_status !== "saved" }, 201);
+        return committed(action, {
+          document_id: staged.document_id,
+          duplicate: staged.document_id !== sourceDocumentId,
+          ...(targetDocumentId ? { attached_to_document_id: targetDocumentId } : {}),
+          document: await document(staged.document_id),
+          drive_pending: stagedDoc.file_status !== "saved",
+        }, 201);
       }
       case "attach_nexus": {
         attachmentStage = "validate_task";

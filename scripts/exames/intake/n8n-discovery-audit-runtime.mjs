@@ -178,11 +178,12 @@ function auditBridgeTargets(origins,items,unsupportedIds=[]) {
   }
   return [...unique.values()];
 }
-function auditBridgeIssues(context,response) {
+export function auditBridgeIssues(context,response) {
   const codes=new Set(['source_reservation_unproven','original_storage_pending','intake_receipt_unproven','target_attachment_not_found','source_retry_unconfirmed','invalid_pdf_signature']);
+  const hopeLabCodes = new Set(['hopelab_portal_returned_html', 'hopelab_pdf_invalid_response', 'hopelab_download_failed']);
   const provided=Array.isArray(response?.body?.issues)?response.body.issues.slice(0,200):[],out=[];
   for(const target of context.payload.targets){
-    const issue=provided.find(item=>item&&item.message_id===context.payload.message_id&&codes.has(item.reason)
+    const issue=provided.find(item=>item&&item.message_id===context.payload.message_id&&(codes.has(item.reason)||target.kind==='hopelab_link'&&hopeLabCodes.has(item.reason))
       && (item.reason==='target_attachment_not_found' || JSON.stringify(auditBridgeTarget(item.attachment_id))===JSON.stringify(target)));
     out.push({target,code:issue?.reason||'source_retry_unconfirmed'});
   }
@@ -309,7 +310,7 @@ function auditPage(state, partitionKey, records, requestCursor, nextCursor, afte
   return auditEvents(state, [event], afterPhase);
 }
 
-function auditMessageEvents(state, { partitionKey, messageId, receivedAt, origins, policyCode, lookupItems = [], unsupportedIds = [], attachmentDetails = [] }) {
+function auditMessageEvents(state, { partitionKey, messageId, receivedAt, origins, policyCode, lookupItems = [], unsupportedIds = [], attachmentDetails = [], clinicalResultNotice = false }) {
   const events = [];
   if (receivedAt) events.push({ kind: 'message_discovered', partition_key: partitionKey, message_id: messageId, received_at: receivedAt });
   events.push({ kind: 'origins_declared', partition_key: partitionKey, message_id: messageId, origins,
@@ -319,10 +320,11 @@ function auditMessageEvents(state, { partitionKey, messageId, receivedAt, origin
     const item = lookupItems[index];
     const unsupported = unsupportedIds.includes(origin.attachment_id), saved = item?.status === 'saved' && !unsupported;
     const excluded = item?.status === 'excluded' && item.reason === 'user_deleted';
+    const noticeCode = clinicalResultNotice ? 'clinical_result_link_requires_review' : 'audit_notice_requires_review';
     events.push({ kind: 'origin_outcome', partition_key: partitionKey, message_id: messageId,
       attachment_id: origin.attachment_id, disposition: excluded ? 'excluded' : saved ? 'saved' : 'pending',
       ...(saved ? { source_id: item.source_id, document_id: item.document_id }
-        : { stage: 'review', code: excluded ? 'user_deleted' : unsupported ? 'unsupported_attachment_requires_review' : origin.artifact_kind === 'notice' ? 'audit_notice_requires_review' : item?.reason || 'audit_preservation_not_verified' }) });
+        : { stage: 'review', code: excluded ? 'user_deleted' : unsupported ? 'unsupported_attachment_requires_review' : origin.artifact_kind === 'notice' ? noticeCode : item?.reason || 'audit_preservation_not_verified' }) });
     if (excluded) state.originsExcluded = (state.originsExcluded || 0) + 1; else if (saved) state.originsSaved++; else state.originsPending++;
   }
   state.messagesAudited++;
@@ -399,6 +401,7 @@ function auditGmailNoticeIdentity(body) {
   const from = get('from').trim(), sender = (from.match(/<([^<>\s]+@[^<>\s]+)>\s*$/)?.[1] || from).toLowerCase();
   const subject = get('subject');
   return { candidate: sender === 'hopelab@exames.vet.br' && /^Exame finalizado(?:\s|:|$)/i.test(subject.trim()),
+    petGenomaResult: sender === 'atendimento@petgenoma.com.br' && /^Resultado\s+[^!]{1,200}!$/i.test(subject.trim()),
     identityHash: auditHash([body.id, body.internalDate, from, subject, get('message-id')]) };
 }
 
@@ -599,9 +602,10 @@ export function applyAuditResponse(context, response, cfg, now) {
       state.phase = 'gmail_notice_body';
       return state;
     }
+    const clinicalResultNotice = notice?.petGenomaResult === true;
     const origins = inventory.origins.length || !inWindow ? inventory.origins : [{ attachment_id: 'audit-notice:metadata-only', artifact_kind: 'notice' }];
     state.messageIndex++;
-    return auditLookupJobs(state, [{ partitionKey: 'mailbox', messageId: expected, receivedAt, origins, unsupportedIds: inventory.unsupportedIds, attachmentDetails:inventory.attachmentDetails, policyCode: 'outside_received_window' }], 'gmail_metadata');
+    return auditLookupJobs(state, [{ partitionKey: 'mailbox', messageId: expected, receivedAt, origins, clinicalResultNotice, unsupportedIds: inventory.unsupportedIds, attachmentDetails:inventory.attachmentDetails, policyCode: 'outside_received_window' }], 'gmail_metadata');
   }
   if (state.phase === 'gmail_notice_body') {
     const expected = state.noticeMessage, identity = auditGmailNoticeIdentity(body);

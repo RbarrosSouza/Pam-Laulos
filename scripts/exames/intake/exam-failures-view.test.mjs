@@ -75,3 +75,73 @@ test('missing PDF signature is described without inferring corruption',()=>{
  const pending={...row,row_kind:'receipt',row_id:'22222222-2222-4222-8222-222222222222',document_id:null,position:4,sender:null,original_name:null,pet_name:null,client_name:null,exam_type:null,issue_kind:'processing',status:'failed',reason:'invalid_pdf_signature'};
  const html=render({data:fixture({rows:[pending]})});assert.match(html,/Arquivo sem assinatura PDF válida/);assert(!html.includes('corrompido'));
 });
+
+test('result notices identify the next step without inventing a PDF or a document link',()=>{
+ const notice={...row,row_kind:'receipt',row_id:'22222222-2222-4222-8222-222222222222',document_id:null,
+  position:null,sender:null,original_name:null,pet_name:null,client_name:null,exam_type:null,
+  channel:'whatsapp',issue_kind:'processing',status:'overdue',reason:'clinical_result_link_requires_review'};
+ const data=fixture({rows:[notice]});
+ assert(view.isExamFailures(data));
+ const html=render({data});
+ assert.match(html,/Resultado por link/);
+ assert.match(html,/Aviso recebido · WhatsApp/);
+ assert.match(html,/Original pendente/);
+ assert.match(html,/Confira o resultado no portal do laboratório e obtenha o PDF original/);
+ assert(!html.includes('Arquivo recebido'));
+ assert(!html.includes('/novos-exames/'));
+});
+
+test('unconfirmed HopeLab original points to the existing record without claiming the file is unreadable',()=>{
+ const pending={...row,original_name:'Laudo HopeLab.pdf',pet_name:null,client_name:null,exam_type:null,
+  issue_kind:'processing',status:'overdue',reason:'hopelab_original_pending'};
+ const html=render({data:fixture({rows:[pending]})});
+ assert.match(html,/Aviso recebido · E-mail/);
+ assert.match(html,/a preservação do PDF original ainda não foi confirmada/);
+ assert.match(html,/Abrir registro/);
+ assert(!html.includes('Não foi possível ler'));
+});
+
+test('a HopeLab portal response shows the actual problem without describing a received file',()=>{
+ const response={...row,row_kind:'receipt',row_id:'22222222-2222-4222-8222-222222222222',document_id:null,
+  position:null,sender:null,original_name:null,pet_name:null,client_name:null,exam_type:null,
+  issue_kind:'processing',status:'failed',reason:'hopelab_portal_returned_html'};
+ const html=render({data:fixture({rows:[response]})});
+ assert.match(html,/Resultado da HopeLab/);
+ assert.match(html,/O link da HopeLab abriu uma página do portal/);
+ assert(!html.includes('Arquivo recebido'));
+});
+
+test('HopeLab pending row shows subject detail, portal link and assisted PDF dropzone in full mode only',()=>{
+ const pending={...row,original_name:'Laudo Hopelab.pdf',pet_name:null,client_name:null,exam_type:null,
+  issue_kind:'processing',status:'failed',reason:'hopelab_portal_returned_html',
+  notice_subject:'Exame finalizado - FIFI (Eduarda)'};
+ const data=fixture({rows:[pending]});
+ assert(view.isExamFailures(data));
+ const fullHtml=render({data,onUploadPdf:()=>{}});
+ assert.match(fullHtml,/Laudo HopeLab pendente — FIFI \(Eduarda\)/);
+ assert.match(fullHtml,/href="https:\/\/hopelab\.exames\.vet\.br\/"/);
+ assert.match(fullHtml,/target="_blank"/);
+ assert.match(fullHtml,/Abrir portal HopeLab/);
+ assert.match(fullHtml,/Arraste o PDF aqui ou selecionar arquivo/);
+ assert.match(fullHtml,/type="file"/);
+
+ const compactHtml=render({data,compact:true,onUploadPdf:()=>{}});
+ assert(!compactHtml.includes('Abrir portal HopeLab'));
+ assert(!compactHtml.includes('type="file"'));
+});
+
+test('HopeLab direct download link renders primary exam button when strictly valid and rejects untrusted URLs',()=>{
+ const validUrl='https://hopelab.exames.vet.br/laudos/download/37/1234/'+'a'.repeat(32)+'/'+'b'.repeat(32);
+ const pending={...row,original_name:'Laudo Hopelab.pdf',pet_name:null,client_name:null,exam_type:null,
+  issue_kind:'processing',status:'failed',reason:'hopelab_portal_returned_html',
+  notice_subject:'Exame finalizado - FIFI (Eduarda)',hopelab_download_url:validUrl};
+ const data=fixture({rows:[pending]});
+ assert(view.isExamFailures(data));
+ const html=render({data,onUploadPdf:()=>{}});
+ assert.match(html,new RegExp(`href="${validUrl}"`));
+ assert.match(html,/Abrir exame \(HopeLab\)/);
+ assert.match(html,/Portal HopeLab/);
+
+ assert(!view.isExamFailures(fixture({rows:[{...pending,hopelab_download_url:'javascript:alert(1)'}]})));
+ assert(!view.isExamFailures(fixture({rows:[{...pending,hopelab_download_url:'https://evil.invalid/laudos/download/1/2/'+'a'.repeat(32)+'/'+'b'.repeat(32)}]})));
+});

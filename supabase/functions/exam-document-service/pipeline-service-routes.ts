@@ -2,6 +2,7 @@ type Json = Record<string, unknown>;
 type Rpc = (name: string, args: Json) => Promise<unknown>;
 type Helpers = { uuid: (value: unknown) => string; hash: (bytes: ArrayBuffer) => Promise<string> };
 const stages = new Set(['processing', 'group', 'nexus', 'rename', 'reconcile']);
+const wakeupStages = new Set(['drive', 'processing', 'group', 'nexus', 'rename', 'reconcile']);
 export const pipelineActions = new Set(['worker_acquire', 'worker_release', 'group_prepare', 'group_begin', 'group_reconcile', 'reserve_rename', 'rename_prepare', 'rename_result']);
 function invalid(code: string): never { throw Object.assign(new Error(code), { status: 400 }); }
 function object(value: unknown): Json {
@@ -53,6 +54,7 @@ export async function runPipelineAction(action: string, payload: Json, rpc: Rpc,
 
 export function examPipelineWakeupStages(action: string, payload: Json, result: unknown): string[] {
   const value = result && typeof result === 'object' && !Array.isArray(result) ? result as Json : {};
+  if (action === 'upload' && value.drive_pending === true) return ['drive'];
   if (action === 'confirm_file') return ['processing'];
   if (action === 'extraction') return ['rename', 'nexus'];
   if (action === 'worker_release' && (payload.continue === true || value.has_more === true) && value.released === true && typeof payload.stage === 'string' && stages.has(payload.stage)) return [payload.stage];
@@ -72,7 +74,7 @@ export async function dispatchExamPipelineWakeups(
   requested: string[], secret: string | undefined, rpc: Rpc,
   fetcher: typeof fetch = fetch,
 ): Promise<{ attempted: number; accepted: number }> {
-  const targets = [...new Set(requested.filter(value => stages.has(value)))];
+  const targets = [...new Set(requested.filter(value => wakeupStages.has(value)))];
   if (!secret || !targets.length) return { attempted: 0, accepted: 0 };
   try {
     const config = object(await rpc('get_exam_pipeline_wakeup_configuration', {}));

@@ -20,20 +20,20 @@ async function preserve(index,now){
  const stage=await rpc('stage_exam_document_file',[reserved.document_id,JSON.stringify(file),'fixture-worker']);
  await rpc('confirm_exam_document_file',[stage.document_id,JSON.stringify({...file,drive_file_id:stage.drive_file_id}),stage.lease_token]);
 }
-async function run(row,withMessage,saveIndices){
- const clock=Date.now();let state=loadAuditState(row?[row]:[],cfg,'fixture-run',clock),bridges=0;
+async function run(row,withMessage,saveIndices,{config=cfg,messageOverrides={}}={}){
+ const clock=Date.now();let state=loadAuditState(row?[row]:[],config,'fixture-run',clock),bridges=0;
  for(let step=0;step<1000;step++){
-  const saved=auditPersistenceRow(state,cfg);state=verifyAuditPersistence([{...saved,id:1}],saved);
-  const ctx=nextAuditOperation(state,cfg,Date.now());if(ctx.target==='stop')return {state,result:ctx.result,row:{id:1,collector_key:saved.collector_key,state_json:saved.state_json,revision:saved.revision},bridges};
+  const saved=auditPersistenceRow(state,config);state=verifyAuditPersistence([{...saved,id:1}],saved);
+  const ctx=nextAuditOperation(state,config,Date.now());if(ctx.target==='stop')return {state,result:ctx.result,row:{id:1,collector_key:saved.collector_key,state_json:saved.state_json,revision:saved.revision},bridges};
   let body;
   if(ctx.target==='bridge'){
-   bridges++;const pending=await db.query('SELECT disposition FROM exam_intake_receipt WHERE collector_id=$1 AND message_id=$2',[cfg.collectorId,'44']);assert(pending.rows.length>=1);assert(pending.rows.some(x=>x.disposition==='pending'));
+   bridges++;const pending=await db.query('SELECT disposition FROM exam_intake_receipt WHERE collector_id=$1 AND message_id=$2',[config.collectorId,'44']);assert(pending.rows.length>=1);assert(pending.rows.some(x=>x.disposition==='pending'));
    assert.equal(ctx.payload.conversation_id,'3');assert.equal(ctx.payload.message_id,'44');assert.equal(ctx.payload.attachment_ids.length,1);
    const index=Number(ctx.payload.attachment_ids[0].split(':')[1])-600;if(saveIndices.includes(index))await preserve(index,clock);
    body={completed:true,...(!withMessage&&!saveIndices.includes(index)?{issue:{message_id:'44',attachment_id:ctx.payload.attachment_ids[0],reason:'pdf_url_missing_or_untrusted'}}:{})};
   }else if(ctx.target==='chatwoot'){
    if(ctx.state.phase==='chatwoot_conversations')body={data:{payload:withMessage&&ctx.state.cursor===1?[conversation]:[]}};
-   else body={payload:withMessage&&ctx.state.cursor===null?[{id:44,conversation_id:3,message_type:'incoming',private:false,created_at:new Date(clock-60000).toISOString(),attachments:Array.from({length:4},(_,i)=>({id:600+i,file_name:`fixture-${i+1}.pdf`,content_type:'application/pdf'}))},
+   else body={payload:withMessage&&ctx.state.cursor===null?[{id:44,conversation_id:3,message_type:'incoming',private:false,created_at:new Date(clock-60000).toISOString(),attachments:Array.from({length:4},(_,i)=>({id:600+i,file_name:`fixture-${i+1}.pdf`,content_type:'application/pdf'})),...messageOverrides},
      {id:43,conversation_id:3,message_type:'incoming',private:false,created_at:new Date(Date.parse(cutoff)-1000).toISOString(),attachments:[{id:699}]}]:[]};
   }else{
    const p=ctx.payload;
@@ -45,7 +45,7 @@ async function run(row,withMessage,saveIndices){
    else if(ctx.action==='intake_resolve_receipt_saved')body=await rpc('resolve_exam_intake_receipt_saved',[p.receipt_id,p.source_id,p.document_id]);
    else if(ctx.action==='intake_finish')body=await rpc('finish_exam_intake_sweep',[p.sweep_id,p.run_token]);else throw new Error('Unexpected action');
   }
-  try{state=applyAuditResponse(ctx,{statusCode:200,body},cfg,Date.now());}catch(error){state=applyAuditFailure(ctx,error.message,Date.now());}
+  try{state=applyAuditResponse(ctx,{statusCode:200,body},config,Date.now());}catch(error){state=applyAuditFailure(ctx,error.message,Date.now());}
  }throw new Error('Fixture did not complete');
 }
 test('four WhatsApp attachments create durable receipts; missing one remains pending, old message untouched, then retry resolves exact source',async()=>{
@@ -60,6 +60,30 @@ test('four WhatsApp attachments create durable receipts; missing one remains pen
  const remaining=await db.query("SELECT count(*)::int n FROM exam_intake_receipt WHERE collector_id=$1 AND disposition='pending'",[cfg.collectorId]);assert.equal(remaining.rows[0].n,0);
  assert.equal((await db.query('SELECT count(*)::int n FROM exam_document_source')).rows[0].n,4);
  assert.equal((await db.query('SELECT monitored FROM exam_intake_health WHERE collector_id=$1',[cfg.collectorId])).rows[0].monitored,false);
+});
+test('Hertz classification updates the existing notice and independent lookup resolves it after exact preservation',async()=>{
+ const config={...cfg,collectorId:'chatwoot_prospective_c011ec706e471001'};
+ const messageId='82',noticeKey='audit-notice:metadata-only';
+ const fixture={id:Number(messageId),attachments:[],created_at:new Date(Date.now()-60000).toISOString()};
+ const getReceipts=async()=> (await db.query('SELECT id,attachment_id,artifact_kind,disposition,reason_code,document_id FROM exam_intake_receipt WHERE collector_id=$1',[config.collectorId])).rows;
+ const old=await run(null,true,[],{config,messageOverrides:fixture});
+ assert.equal(old.bridges,0);
+ const before=await getReceipts();
+ assert.equal(before.length,1);
+ assert.equal(before[0].reason_code,'audit_notice_requires_review');
+ const next=await run(old.row,true,[],{config,messageOverrides:{...fixture,content:'https://app.hertzlaudos.com/external/exam/801234'}});
+ assert.equal(next.bridges,0);
+ const pending=await getReceipts();
+ assert.deepEqual(pending,[{...before[0],attachment_id:noticeKey,artifact_kind:'notice',reason_code:'clinical_result_link_requires_review'}]);
+ const binding={channel:'whatsapp',account_id:account,message_id:messageId,attachment_id:noticeKey,original_name:'Laudo sintético.pdf',mime_type:'application/pdf',received_at:fixture.created_at,metadata:{provider:'chatwoot',chatwoot_conversation_id:'3'}};
+ assert.equal((await db.query('SELECT count(*)::int n FROM exam_document_source WHERE message_id=$1',[messageId])).rows[0].n,0);
+ const reserved=await rpc('reserve_exam_document_source',[JSON.stringify(binding)]),
+  file={sha256:'f'.repeat(64),size_bytes:111,drive_file_id:'fixture-hertz-file',drive_folder_id:'fixture-folder'};
+ const stage=await rpc('stage_exam_document_file',[reserved.document_id,JSON.stringify(file),'fixture-worker']);
+ await rpc('confirm_exam_document_file',[stage.document_id,JSON.stringify({...file,drive_file_id:stage.drive_file_id}),stage.lease_token]);
+ const reconciled=await run(next.row,false,[],{config});
+ assert.equal(reconciled.bridges,0);
+ assert.deepEqual(await getReceipts(),[{...pending[0],disposition:'saved',reason_code:null,document_id:stage.document_id}]);
 });
 test('all-individual scope is bound to account, inbox and processing allowlist hash without weakening existing scope access',async()=>{
  const manifest=auditManifest(cfg);assert.equal(manifest.sender_policy,'all');assert.match(manifest.sender_policy_sha256,/^[a-f0-9]{64}$/);assert(!JSON.stringify(manifest).includes(cfg.authorizedSenders[0]));

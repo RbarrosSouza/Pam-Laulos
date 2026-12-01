@@ -85,6 +85,7 @@ const client={
       return {data:v2SourceReserved ? {document_id:documentId,hopelab_notice_v2:{contract:'hopelab_notice_v2_hold_v1',source_id:sourceId,notice_id:source.message_id,url_sha256:source.metadata.link_sha256,group_hold_enforced:true}} : {document_id:sourceId},error:null};
     }
     if(name==='stage_exam_intake_file') return {data:{document_id:documentId,document:{...docs[0]},claimed:stageClaimed,delivery_id:taskId,lease_token:token,...(v2SourceReserved?{notice_snapshots_recorded:1,group_hold:true}:{})},error:null};
+    if(name==='attach_exam_manual_upload') return {data:stagedExcluded?{document_id:documentId,excluded:true,claimed:false,upload_required:false}:{document_id:documentId,document:{...docs[0]},claimed:stageClaimed,delivery_id:taskId,lease_token:token},error:null};
     if(name==='stage_exam_document_file') return {data:stagedExcluded?{document_id:documentId,excluded:true,claimed:false,upload_required:false}:{document_id:documentId,document:{...docs[0]},claimed:stageClaimed,delivery_id:taskId,lease_token:token},error:null};
     if(name==='complete_exam_document_delivery') return {data:{task:{status:'completed'},exame_id:'fixture-exam'},error:null};
     return {data:{name,args},error:null};
@@ -578,4 +579,42 @@ await check('Nexus accepts named NoSuchKey as an absent target and verifies the 
   missingObjectCode='NoSuchKey';objects.set(`exam_documents_staging:${documentId}/original.pdf`,fixtureBytes);
   const res=await request('attach_nexus',{delivery_id:taskId,lease_token:token});assert.equal(res.status,200);
   assert.ok(objects.has(`exam_documents_private:${petId}/${documentId}/original.pdf`));
+});
+
+await check('manual upload with target_document_id attaches PDF to existing origin and preserves wakeup intent',async()=>{
+  const form=new FormData();
+  form.set('action','upload');
+  form.set('payload',JSON.stringify({target_document_id:documentId}));
+  form.set('file',new File([fixtureBytes],'hopelab-fifi.pdf',{type:'application/pdf'}));
+  const res=await handler(new Request('https://fixture.invalid/exam-document-service',{method:'POST',headers:{Authorization:'Bearer fixture-user-token'},body:form}));
+  assert.equal(res.status,201);
+  const body=await res.json();
+  assert.equal(body.document_id,documentId);
+  assert.equal(body.attached_to_document_id,documentId);
+  assert.equal(body.drive_pending,true);
+  const attachCall=calls.find(c=>c.name==='attach_exam_manual_upload');
+  assert.ok(attachCall);
+  assert.equal(attachCall.args.p_document_id,documentId);
+  assert.equal(attachCall.args.p_actor,userId);
+  assert.equal(attachCall.args.p_file.sha256,hash);
+  assert.equal(attachCall.args.p_file.size_bytes,fixtureBytes.byteLength);
+  assert.equal(attachCall.args.p_file.original_name,'hopelab-fifi.pdf');
+  assert.equal(calls.some(c=>c.name==='get_exam_pipeline_wakeup_configuration'),true);
+  const ev=recorded.find(x=>x.value.event_type==='manual_uploaded');
+  assert.equal(ev.value.details.attached_to_document_id,documentId);
+});
+
+await check('source_error preserves only strictly valid HopeLab download URLs without breaking error recording',async()=>{
+  const validUrl='https://hopelab.exames.vet.br/laudos/download/37/1234/'+'a'.repeat(32)+'/'+'b'.repeat(32);
+  const resValid=await request('source_error',{document_id:documentId,error:'Gmail/Drive [hopelab_portal_returned_html]',hopelab_download_url:validUrl});
+  assert.equal(resValid.status,200);
+  const saveCall=calls.find(c=>c.name==='save_exam_hopelab_download_link');
+  assert.ok(saveCall);
+  assert.equal(saveCall.args.p_document_id,documentId);
+  assert.equal(saveCall.args.p_download_url,validUrl);
+
+  calls.length=0;
+  const resInvalid=await request('source_error',{document_id:documentId,error:'Gmail/Drive [hopelab_portal_returned_html]',hopelab_download_url:'https://evil.invalid/steal'});
+  assert.equal(resInvalid.status,200);
+  assert.equal(calls.some(c=>c.name==='save_exam_hopelab_download_link'),false);
 });

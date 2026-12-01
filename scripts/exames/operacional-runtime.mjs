@@ -213,7 +213,10 @@ function decodeHopelabOriginal(bytes, response, source, config) {
   if (source.source.attachment_id !== 'hopelab-link:' + digest || source.source.metadata.link_sha256 !== digest) fail('hopelab_origin_url_mismatch');
   if (!object(response) || response.statusCode !== 200 || !object(response.headers)) fail('hopelab_http_response_unproven');
   const contentType = Object.entries(response.headers).filter(([key]) => key.toLowerCase() === 'content-type');
-  if (contentType.length !== 1 || typeof contentType[0][1] !== 'string' || contentType[0][1].split(';')[0].trim().toLowerCase() !== 'application/pdf') fail('hopelab_pdf_mime_unproven');
+  const mime = contentType.length === 1 && typeof contentType[0][1] === 'string'
+    ? contentType[0][1].split(';')[0].trim().toLowerCase() : null;
+  if (mime === 'text/html' || mime === 'application/xhtml+xml') fail('hopelab_portal_returned_html');
+  if (mime !== 'application/pdf') fail('hopelab_pdf_mime_unproven');
   if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_BYTES || !Buffer.isBuffer(bytes) || !bytes.length || bytes.length > maxBytes) fail('hopelab_pdf_size_invalid');
   if (!bytes.subarray(0,1024).includes(Buffer.from('%PDF-'))) fail('hopelab_pdf_signature_missing');
   if (typeof config.driveFolderId !== 'string' || !config.driveFolderId) fail('gmail_destination_folder_missing');

@@ -40,6 +40,8 @@ test('independent reconciliation is bounded and requires the worker lease',async
  await assert.rejects(run('group_reconcile',{worker:'n8n:123',worker_lease_token:lease,limit:5},rpc,helpers),/LIMIT_INVALID/);
 });
 test('wakeup stages require persisted results and never loop on empty/submitted reconciliation',()=>{
+ assert.deepEqual([...wakeStages('upload',{}, {drive_pending:true})],['drive']);
+ assert.deepEqual([...wakeStages('upload',{}, {drive_pending:false})],[]);
  assert.deepEqual([...wakeStages('confirm_file',{}, {})],['processing']);
  assert.deepEqual([...wakeStages('extraction',{}, {})],['rename','nexus']);
  assert.deepEqual([...wakeStages('task_result',{}, {task:{destination:'processing',status:'completed'}})],['group','nexus','rename']);
