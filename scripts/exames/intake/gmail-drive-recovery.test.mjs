@@ -100,7 +100,10 @@ test('HTML and wrong MIME remain pending through the current HopeLab child and i
    assert.equal(request.action,'source_error');
    assert.equal(request.payload.document_id,docId);
    assert.equal(request.payload.error,'Gmail/Drive ['+expected+']');
-   assert(!JSON.stringify(request).includes(url));
+   assert.equal(request.payload.hopelab_download_url,url);
+   assert(!String(request.payload.error).includes(url));
+   assert(!String(request.payload.review_reason).includes(url));
+   assert(!JSON.stringify(request).includes('private'));
    const [receipt]=await readReceipt({pending:true,failureReason:expected});
    assert.equal(receipt.json.reason,expected);
    assert.equal(receipt.json.disposition,'pending');

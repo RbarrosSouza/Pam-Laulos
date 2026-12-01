@@ -110,3 +110,38 @@ test('a HopeLab portal response shows the actual problem without describing a re
  assert.match(html,/O link da HopeLab abriu uma página do portal/);
  assert(!html.includes('Arquivo recebido'));
 });
+
+test('HopeLab pending row shows subject detail, portal link and assisted PDF dropzone in full mode only',()=>{
+ const pending={...row,original_name:'Laudo Hopelab.pdf',pet_name:null,client_name:null,exam_type:null,
+  issue_kind:'processing',status:'failed',reason:'hopelab_portal_returned_html',
+  notice_subject:'Exame finalizado - FIFI (Eduarda)'};
+ const data=fixture({rows:[pending]});
+ assert(view.isExamFailures(data));
+ const fullHtml=render({data,onUploadPdf:()=>{}});
+ assert.match(fullHtml,/Laudo HopeLab pendente — FIFI \(Eduarda\)/);
+ assert.match(fullHtml,/href="https:\/\/hopelab\.exames\.vet\.br\/"/);
+ assert.match(fullHtml,/target="_blank"/);
+ assert.match(fullHtml,/Abrir portal HopeLab/);
+ assert.match(fullHtml,/Arraste o PDF aqui ou selecionar arquivo/);
+ assert.match(fullHtml,/type="file"/);
+
+ const compactHtml=render({data,compact:true,onUploadPdf:()=>{}});
+ assert(!compactHtml.includes('Abrir portal HopeLab'));
+ assert(!compactHtml.includes('type="file"'));
+});
+
+test('HopeLab direct download link renders primary exam button when strictly valid and rejects untrusted URLs',()=>{
+ const validUrl='https://hopelab.exames.vet.br/laudos/download/37/1234/'+'a'.repeat(32)+'/'+'b'.repeat(32);
+ const pending={...row,original_name:'Laudo Hopelab.pdf',pet_name:null,client_name:null,exam_type:null,
+  issue_kind:'processing',status:'failed',reason:'hopelab_portal_returned_html',
+  notice_subject:'Exame finalizado - FIFI (Eduarda)',hopelab_download_url:validUrl};
+ const data=fixture({rows:[pending]});
+ assert(view.isExamFailures(data));
+ const html=render({data,onUploadPdf:()=>{}});
+ assert.match(html,new RegExp(`href="${validUrl}"`));
+ assert.match(html,/Abrir exame \(HopeLab\)/);
+ assert.match(html,/Portal HopeLab/);
+
+ assert(!view.isExamFailures(fixture({rows:[{...pending,hopelab_download_url:'javascript:alert(1)'}]})));
+ assert(!view.isExamFailures(fixture({rows:[{...pending,hopelab_download_url:'https://evil.invalid/laudos/download/1/2/'+'a'.repeat(32)+'/'+'b'.repeat(32)}]})));
+});

@@ -20,11 +20,20 @@ const registerFailureBody=`={{ (() => {
     hopelab_portal_returned_html:'O portal da HopeLab devolveu uma página em vez do PDF; conferir o laudo na origem',
     hopelab_pdf_invalid_response:'A resposta do portal HopeLab não contém um PDF válido; conferir o laudo na origem'
   };
+  const origin = $('Decidir recebimento').item.json;
   const payload={
-    document_id:$('Decidir recebimento').item.json.documentId,
+    document_id:origin.documentId,
     error:'Gmail/Drive ['+code+']',
     review_reason:reviews[code] ?? 'Falha na etapa '+code+'; preservar o original e retomar com segurança'
   };
+  if (
+    origin.source?.metadata?.provider === 'hopelab_link' &&
+    ['hopelab_portal_returned_html', 'hopelab_pdf_invalid_response', 'hopelab_download_failed'].includes(code) &&
+    typeof origin.attachment?.downloadUrl === 'string' &&
+    new RegExp('^https://hopelab\\\\.exames\\\\.vet\\\\.br/laudos/download/\\\\d{1,10}/\\\\d{1,10}/[a-f0-9]{32}/[a-f0-9]{32}$', 'i').test(origin.attachment.downloadUrl)
+  ) {
+    payload.hopelab_download_url = origin.attachment.downloadUrl;
+  }
   return {action:'source_error',payload};
 })() }}`;
 const receiptReturn="  return {intakeReceipt:true,kind:'attachment',message_id:origin.message?.id || source.message_id,attachment_id:source.attachment_id,";
