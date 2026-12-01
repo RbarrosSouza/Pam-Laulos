@@ -9,7 +9,8 @@ export const DOCUMENT_PAGE_SIZE = 25
 export type DocumentFilter = 'open' | 'all' | 'review' | 'unassigned' | 'group_failed' | 'contact' | 'nexus' | 'completed'
 
 export function buildExamDocumentsQuery(search: string, filter: DocumentFilter) {
-  let query = supabase.from('v_exam_documents').select('*', { count: 'exact' }).order('received_at', { ascending: false })
+  // Without a preserved original there is no exam to open; those origins stay in the intake conference page.
+  let query = supabase.from('v_exam_documents').select('*', { count: 'exact' }).order('received_at', { ascending: false }).eq('file_status', 'saved')
   if (filter === 'open') query = query.eq('completed', false).neq('identification_status', 'not_exam')
   if (filter === 'review') query = query.in('identification_status', ['unidentified', 'suggested', 'review'])
   if (filter === 'unassigned') query = query.is('responsible_vet_id', null).is('assigned_to', null).eq('completed', false)

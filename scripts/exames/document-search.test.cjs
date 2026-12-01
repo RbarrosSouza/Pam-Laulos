@@ -8,14 +8,15 @@ const { test } = require('node:test')
 // makes PostgREST reject the entire search, including otherwise matching pets.
 const columns = new Set(['display_code', 'original_name', 'extracted_data', 'confirmed_data', 'responsible_vet_name'])
 const documents = [
-  { id: '11111111-1111-4111-8111-111111111111', original_name: 'Laudo.pdf', extracted_data: { pet_name: 'Luna', report_number: '8123' }, confirmed_data: {} },
-  { id: '22222222-2222-4222-8222-222222222222', original_name: 'Outro.pdf', extracted_data: {}, confirmed_data: { pet_name: 'Bento', report_number: '8124', tutor_name: 'Ana', client_name: 'Ana' } },
+  { id: '11111111-1111-4111-8111-111111111111', file_status: 'saved', original_name: 'Laudo.pdf', extracted_data: { pet_name: 'Luna', report_number: '8123' }, confirmed_data: {} },
+  { id: '22222222-2222-4222-8222-222222222222', file_status: 'saved', original_name: 'Outro.pdf', extracted_data: {}, confirmed_data: { pet_name: 'Bento', report_number: '8124', tutor_name: 'Ana', client_name: 'Ana' } },
 ]
 function query() {
   return {
     rows: documents,
     select() { return this }, order() { return this },
     eq(field, value) { this.rows = this.rows.filter(d => d[field] === value); return this },
+    in(field, values) { this.rows = this.rows.filter(d => values.includes(d[field])); return this },
     neq(field, value) { this.rows = this.rows.filter(d => d[field] !== value); return this },
     not(field, operator, value) { assert.equal(operator, 'is'); assert.equal(value, null); this.rows = this.rows.filter(d => d[field] != null); return this },
     or(expression) {
@@ -57,14 +58,28 @@ test('UUID lookup uses the exact document rather than a broad text search', () =
 })
 test('contact queue lists only documents linked to a patient', () => {
   const extra = [
-    { id: 'c1', pet_id: 'pet-1', contact_status: 'pending', identification_status: 'confirmed' },
-    { id: 'c2', pet_id: null, contact_status: 'pending', identification_status: 'review' },
-    { id: 'c3', pet_id: 'pet-2', contact_status: 'completed', identification_status: 'confirmed' },
-    { id: 'c4', pet_id: 'pet-3', contact_status: 'pending', identification_status: 'not_exam' },
+    { id: 'c1', file_status: 'saved', pet_id: 'pet-1', contact_status: 'pending', identification_status: 'confirmed' },
+    { id: 'c2', file_status: 'saved', pet_id: null, contact_status: 'pending', identification_status: 'review' },
+    { id: 'c3', file_status: 'saved', pet_id: 'pet-2', contact_status: 'completed', identification_status: 'confirmed' },
+    { id: 'c4', file_status: 'saved', pet_id: 'pet-3', contact_status: 'pending', identification_status: 'not_exam' },
   ]
   documents.push(...extra)
   try {
     assert.deepEqual(buildExamDocumentsQuery('', 'contact').rows.map(d => d.id), ['c1'])
+  } finally {
+    documents.splice(documents.length - extra.length, extra.length)
+  }
+})
+test('documents without a preserved original stay out of every list', () => {
+  const extra = [
+    { id: 'p1', file_status: 'pending', pet_id: null, contact_status: 'pending', identification_status: 'review', completed: false, extracted_data: {}, confirmed_data: {} },
+    { id: 'p2', file_status: 'failed', pet_id: 'pet-9', contact_status: 'pending', identification_status: 'confirmed', completed: false, extracted_data: {}, confirmed_data: {} },
+  ]
+  documents.push(...extra)
+  try {
+    for (const filter of ['open', 'all', 'review', 'contact', 'completed']) {
+      assert.ok(buildExamDocumentsQuery('', filter).rows.every(d => d.file_status === 'saved'), filter)
+    }
   } finally {
     documents.splice(documents.length - extra.length, extra.length)
   }
