@@ -16,6 +16,8 @@ function query() {
     rows: documents,
     select() { return this }, order() { return this },
     eq(field, value) { this.rows = this.rows.filter(d => d[field] === value); return this },
+    neq(field, value) { this.rows = this.rows.filter(d => d[field] !== value); return this },
+    not(field, operator, value) { assert.equal(operator, 'is'); assert.equal(value, null); this.rows = this.rows.filter(d => d[field] != null); return this },
     or(expression) {
       const predicates = expression.split(',').map(clause => {
         const [field, pattern] = clause.split('.ilike.')
@@ -52,4 +54,18 @@ test('original filenames and no-match results retain their behavior', () => {
 })
 test('UUID lookup uses the exact document rather than a broad text search', () => {
   assert.deepEqual(buildExamDocumentsQuery(`EX-${documents[0].id}`, 'all').rows.map(d => d.id), [documents[0].id])
+})
+test('contact queue lists only documents linked to a patient', () => {
+  const extra = [
+    { id: 'c1', pet_id: 'pet-1', contact_status: 'pending', identification_status: 'confirmed' },
+    { id: 'c2', pet_id: null, contact_status: 'pending', identification_status: 'review' },
+    { id: 'c3', pet_id: 'pet-2', contact_status: 'completed', identification_status: 'confirmed' },
+    { id: 'c4', pet_id: 'pet-3', contact_status: 'pending', identification_status: 'not_exam' },
+  ]
+  documents.push(...extra)
+  try {
+    assert.deepEqual(buildExamDocumentsQuery('', 'contact').rows.map(d => d.id), ['c1'])
+  } finally {
+    documents.splice(documents.length - extra.length, extra.length)
+  }
 })
