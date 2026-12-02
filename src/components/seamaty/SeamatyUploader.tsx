@@ -104,7 +104,7 @@ export function SeamatyUploader({ showSteps = false }: { showSteps?: boolean }) 
   const send = async (report: TranslatedReport) => {
     setStage({ kind: 'sending', report })
     try {
-      const result = await callDocumentService('upload', {}, report.file)
+      const result = await callDocumentService('upload', { exam_candidate: true }, report.file)
       setStage({ kind: 'sent', report, documentId: String(result?.document_id || ''), duplicate: Boolean(result?.duplicate) })
       void queryClient.invalidateQueries({ queryKey: ['exam-documents'] })
     } catch (err) {

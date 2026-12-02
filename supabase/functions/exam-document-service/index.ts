@@ -339,9 +339,12 @@ Deno.serve(async (req: Request) => {
             p_file: { sha256: hash, size_bytes: file.size, original_name: file.name },
           });
         } else {
+          // A equipe pode declarar o envio como laudo (ex.: tradução Seamaty): libera o aviso ao grupo
+          // mesmo quando a leitura automática não reconhece o tipo de exame.
+          const examCandidate = payload.exam_candidate === true ? { exam_candidate: true } : {};
           const source = await rpc("reserve_exam_document_source", { p_source: { channel: "manual", account_id: userId,
             message_id: String(payload.message_id || crypto.randomUUID()), attachment_id: hash, original_name: file.name,
-            mime_type: "application/pdf", metadata: { uploaded_by: userId } } });
+            mime_type: "application/pdf", metadata: { uploaded_by: userId, ...examCandidate } } });
           sourceDocumentId = String(source.document_id);
           const stagePath = `${sourceDocumentId}/original.pdf`;
           staged = await rpc("stage_exam_document_file", { p_document_id: sourceDocumentId, p_worker: `manual:${userId}`,
