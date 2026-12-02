@@ -137,8 +137,39 @@
   overflow-wrap: anywhere;
 }
 
+.seamaty-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .seamaty-count {
   font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.seamaty-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.seamaty-chip[aria-expanded='true'] { background: #fde68a; }
+.dark .seamaty-chip { background: rgb(120 53 15 / 0.35); color: #fcd34d; }
+
+.seamaty-note {
+  margin: -4px 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
   color: hsl(var(--muted-foreground));
 }
 
@@ -206,9 +237,7 @@
 
 .seamaty-alert svg { flex: none; margin-top: 2px; }
 .seamaty-alert.is-error { background: #fef2f2; color: #b91c1c; }
-.seamaty-alert.is-warning { background: #fffbeb; color: #92400e; }
 .dark .seamaty-alert.is-error { background: rgb(127 29 29 / 0.25); color: #fca5a5; }
-.dark .seamaty-alert.is-warning { background: rgb(120 53 15 / 0.25); color: #fcd34d; }
 
 /* Concluído */
 .seamaty-done {

@@ -62,12 +62,42 @@ test('páginas de células: rótulo de 2 linhas e barra marrom', () => {
   const clumps = plan.ops.find(op => op.source === 'PLT Clumps')
   assert.ok(clumps, 'PLT + Clumps devem formar um único rótulo')
   assert.deepEqual(clumps.lines.map(l => l.text), ['Agregados', 'plaquetários'])
-  assert.equal(clumps.covers.length, 2)
+  assert.equal(clumps.covers.length, 1)
+  assert.ok(clumps.covers[0].y <= 446.7 - 2 && clumps.covers[0].y + clumps.covers[0].h >= 456.7 + 8, 'cobre as duas linhas')
   const pct = plan.ops.find(op => op.source === 'Percentual:0.19 Nst#/WBC')
   assert.equal(pct.lines[0].text, 'Percentual:0.19 Bastonetes/Leucócitos')
   assert.deepEqual(pct.covers[0].color, SEAMATY_BROWN)
   assert.deepEqual(pct.lines[0].color, WHITE)
   assert.ok(plan.ops.every(op => !op.source.startsWith('Concentração')))
+})
+
+test('PDF já traduzido por outra ferramenta: camada antiga é coberta, não vira "sem tradução"', () => {
+  const layered = [
+    ...tablePage,
+    run(0, 'Leucócitos Totais (WBC)', 28.7, 554.2, 10),
+    run(0, 'Segmentados/Leuc. (Seg-N%)', 39.2, 344.1),
+    ...cellPage,
+    run(1, 'Bastonetes', 39, 325.7, 7.8),
+    run(1, '(Nst#)', 46, 317.4, 7.8),
+    run(1, 'Percentual: 0.19% Bastonetes / Leucócitos', 301.9, 321.5),
+    run(1, 'Corp. Heinz', 36.9, 452, 7.8),
+  ]
+  const plan = planTranslation(layered)
+  assert.deepEqual(plan.unknown, [])
+  const wbc = plan.ops.find(op => op.source === 'WBC')
+  // Cobre a coluna inteira do nome, apagando o texto antigo mais comprido.
+  assert.ok(wbc.covers[0].x <= 28.7 && wbc.covers[0].x + wbc.covers[0].w >= 195)
+  const nst = plan.ops.find(op => op.source === 'Nst#')
+  assert.ok(nst.covers[0].y <= 317.4 - 2 && nst.covers[0].y + nst.covers[0].h >= 325.7 + 7)
+  const pct = plan.ops.find(op => op.source === 'Percentual:0.19 Nst#/WBC')
+  assert.ok(pct.covers[0].x + pct.covers[0].w >= 565, 'a barra é coberta até o fim')
+})
+
+test('reenviar o próprio PDF traduzido gera o mesmo resultado, sem duplicar', () => {
+  const ours = [...tablePage, run(0, 'Leucócitos (WBC)', 28.7, 554.2, 10), run(0, 'Neutrófilos #', 39.2, 535.1)]
+  const plan = planTranslation(ours)
+  assert.deepEqual(plan.unknown, [])
+  assert.equal(plan.ops.filter(op => op.source === 'WBC').length, 1)
 })
 
 test('todo rótulo do dicionário cabe na coluna sem fonte menor que 7 pt', async () => {
