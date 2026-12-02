@@ -1,0 +1,290 @@
+.seamaty-uploader {
+  width: 100%;
+  min-width: 0;
+  color: hsl(var(--foreground));
+}
+
+/* Etapas */
+.seamaty-steps {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.seamaty-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 5px 5px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted));
+}
+
+.seamaty-step-dot {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  background: hsl(var(--card));
+}
+
+.seamaty-steps li.is-current {
+  color: hsl(var(--primary-foreground));
+  background: hsl(var(--primary));
+}
+
+.seamaty-steps li.is-current .seamaty-step-dot {
+  color: hsl(var(--primary));
+}
+
+.seamaty-steps li.is-done {
+  color: hsl(var(--primary));
+  background: hsl(var(--accent));
+}
+
+.seamaty-steps li.is-done .seamaty-step-dot {
+  background: transparent;
+}
+
+/* Área de envio */
+.seamaty-drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 260px;
+  padding: 28px 20px;
+  border: 1.5px dashed hsl(var(--border));
+  border-radius: 18px;
+  background: hsl(var(--card));
+  color: hsl(var(--muted-foreground));
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+
+.seamaty-drop input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.seamaty-drop-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 6px;
+  border-radius: 16px;
+  color: hsl(var(--primary));
+  background: hsl(var(--accent));
+  transition: transform 0.18s ease;
+}
+
+.seamaty-drop strong {
+  font-size: 16px;
+  color: hsl(var(--foreground));
+}
+
+.seamaty-drop span {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.seamaty-drop:hover,
+.seamaty-drop:focus-within,
+.seamaty-drop.is-dragging {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--accent) / 0.5);
+}
+
+.seamaty-drop:hover .seamaty-drop-icon,
+.seamaty-drop.is-dragging .seamaty-drop-icon {
+  transform: translateY(-2px);
+}
+
+.seamaty-drop.is-busy { cursor: progress; }
+
+/* Resumo e ações */
+.seamaty-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.seamaty-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.seamaty-count {
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.seamaty-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.seamaty-actions.is-center {
+  justify-content: center;
+  margin: 20px 0 0;
+}
+
+.seamaty-ghost,
+.seamaty-primary {
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+}
+
+.seamaty-ghost {
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  color: hsl(var(--muted-foreground));
+}
+
+.seamaty-ghost:hover:not(:disabled) {
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
+
+.seamaty-primary {
+  border: 1px solid transparent;
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+
+.seamaty-primary:hover:not(:disabled) { opacity: 0.9; }
+.seamaty-ghost:disabled,
+.seamaty-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* Avisos */
+.seamaty-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.seamaty-alert svg { flex: none; margin-top: 2px; }
+.seamaty-alert.is-error { background: #fef2f2; color: #b91c1c; }
+.seamaty-alert.is-warning { background: #fffbeb; color: #92400e; }
+.dark .seamaty-alert.is-error { background: rgb(127 29 29 / 0.25); color: #fca5a5; }
+.dark .seamaty-alert.is-warning { background: rgb(120 53 15 / 0.25); color: #fcd34d; }
+
+/* Concluído */
+.seamaty-done {
+  padding: 40px 20px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 18px;
+  background: hsl(var(--card));
+  text-align: center;
+  animation: seamaty-rise 0.28s ease-out;
+}
+
+.seamaty-done-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  margin-bottom: 12px;
+  border-radius: 50%;
+  color: #059669;
+  background: #ecfdf5;
+}
+
+.dark .seamaty-done-icon { color: #6ee7b7; background: rgb(6 78 59 / 0.35); }
+
+.seamaty-done h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.seamaty-done p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+}
+
+.seamaty-done-file {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+@keyframes seamaty-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seamaty-done { animation: none; }
+}
+
+/* Prévia */
+.seamaty-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: hsl(var(--muted));
+}
+
+.seamaty-page {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+}
+
+.seamaty-ghost,
+.seamaty-primary { white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .seamaty-actions:not(.is-center) { display: grid; grid-template-columns: 1fr 1fr; }
+  .seamaty-actions:not(.is-center) .seamaty-primary { grid-column: 1 / -1; height: 46px; font-size: 14px; }
+  .seamaty-preview { padding: 6px; gap: 8px; }
+  .seamaty-steps li { padding-right: 10px; }
+}
