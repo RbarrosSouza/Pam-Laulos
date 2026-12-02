@@ -73,6 +73,7 @@ function Steps({ current }: { current: number }) {
 export function SeamatyUploader({ showSteps = false }: { showSteps?: boolean }) {
   const [stage, setStage] = useState<Stage>({ kind: 'idle' })
   const [dragging, setDragging] = useState(false)
+  const [showUnknown, setShowUnknown] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const queryClient = useQueryClient()
 
@@ -89,7 +90,7 @@ export function SeamatyUploader({ showSteps = false }: { showSteps?: boolean }) 
     }
   }
 
-  const reset = () => setStage({ kind: 'idle' })
+  const reset = () => { setStage({ kind: 'idle' }); setShowUnknown(false) }
 
   const download = (report: TranslatedReport) => {
     const url = URL.createObjectURL(report.file)
@@ -159,13 +160,17 @@ export function SeamatyUploader({ showSteps = false }: { showSteps?: boolean }) 
         <>
           <div className="seamaty-summary">
             <span className="seamaty-file" title={report.file.name}><Languages size={15} aria-hidden="true" />{report.file.name}</span>
-            <span className="seamaty-count">{report.plan.ops.length} termos traduzidos</span>
+            <span className="seamaty-meta">
+              <span className="seamaty-count">{report.plan.ops.length} {report.plan.ops.length === 1 ? 'termo traduzido' : 'termos traduzidos'}</span>
+              {unknown.length > 0 && (
+                <button type="button" className="seamaty-chip" aria-expanded={showUnknown} onClick={() => setShowUnknown(v => !v)}>
+                  <AlertTriangle size={12} aria-hidden="true" />{unknown.length} em inglês
+                </button>
+              )}
+            </span>
           </div>
-          {unknown.length > 0 && (
-            <p className="seamaty-alert is-warning" role="status">
-              <AlertTriangle size={15} aria-hidden="true" />
-              <span>Sem tradução, mantidos em inglês: <strong>{unknown.join(', ')}</strong></span>
-            </p>
+          {unknown.length > 0 && showUnknown && (
+            <p className="seamaty-note" role="status">Mantidos como no original: {unknown.join(', ')}</p>
           )}
           <div className="seamaty-actions">
             <button type="button" className="seamaty-ghost" onClick={reset} disabled={busy}>

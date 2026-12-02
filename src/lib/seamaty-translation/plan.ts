@@ -45,29 +45,44 @@ const TABLE_LABEL_COLUMN_END = 196 // a coluna "Resultado" começa em ~200
 const CELL_BOX_LEFT = 29
 const CELL_BOX_RIGHT = 86 // início da barra marrom
 const CELL_LINE_GAP = 10
-const PERCENT_BAR_RIGHT = 565
+const PERCENT_BAR_LEFT = 298.9 // início da barra marrom da direita
+const PERCENT_BAR_RIGHT = 565.35
 
-function coverOf(run: TextRun, color: Rgb) {
-  return { x: run.x - 1, y: run.y - run.size * 0.3, w: run.width + 2, h: run.size * 1.3, color }
+/** Retângulo que envolve todos os textos, de xFrom até xTo. */
+function bandOf(group: TextRun[], xFrom: number, xTo: number, color: Rgb) {
+  const bottom = Math.min(...group.map(r => r.y - r.size * 0.3))
+  const top = Math.max(...group.map(r => r.y + r.size))
+  return { x: xFrom, y: bottom, w: xTo - xFrom, h: top - bottom, color }
 }
 
 function isCellPage(runs: TextRun[]) {
   return runs.some(r => r.str.startsWith('Concentração:'))
 }
 
+const isNumeric = (s: string) => /^[\d.,:<>E+-]+$/.test(s)
+
+// Partes dos rótulos em inglês das páginas de células ("Heinz", "Body#", "PLT", "Clumps"...).
+const CELL_KEY_PARTS = new Set(Object.keys(CELL_LABELS).flatMap(k => k.split(' ')))
+
 function planTablePage(page: number, runs: TextRun[], plan: TranslationPlan) {
   const header = runs.find(r => r.str.trim() === 'Ensaio')
   if (!header) return
-  for (const run of runs) {
-    if (run.x >= TABLE_LABEL_MAX_X || run.y >= header.y - 5 || run.y <= FOOTER_TOP) continue
+  const column = runs.filter(r => r.x < TABLE_LABEL_MAX_X && r.y < header.y - 5 && r.y > FOOTER_TOP && r.str.trim() && !isNumeric(r.str.trim()))
+  const known = column.filter(r => TABLE_LABELS[r.str.trim()] !== undefined)
+  // Textos na mesma linha de um rótulo conhecido são camadas de outra tradução: serão cobertos.
+  const sameRow = (a: TextRun, b: TextRun) => Math.abs(a.y - b.y) <= 3
+  for (const run of column) {
+    if (known.includes(run)) continue
+    if (!known.some(k => sameRow(k, run))) plan.unknown.push({ page, label: run.str.trim() })
+  }
+  for (const run of known) {
     const key = run.str.trim()
-    if (!key || /^[\d.,:<>E+-]+$/.test(key)) continue
     const pt = TABLE_LABELS[key]
-    if (pt === undefined) { plan.unknown.push({ page, label: key }); continue }
-    if (pt === key) continue
+    const layered = column.filter(r => r !== run && sameRow(r, run))
+    if (pt === key && !layered.length) continue
     plan.ops.push({
       page, source: key,
-      covers: [coverOf(run, WHITE)],
+      covers: [bandOf([run, ...layered], run.x - 1, TABLE_LABEL_COLUMN_END, WHITE)],
       lines: [{ text: pt, x: run.x, y: run.y, size: run.size, maxWidth: TABLE_LABEL_COLUMN_END - run.x, color: BLACK }],
     })
   }
@@ -75,27 +90,32 @@ function planTablePage(page: number, runs: TextRun[], plan: TranslationPlan) {
 
 function planCellPage(page: number, runs: TextRun[], plan: TranslationPlan) {
   // Rótulos no quadro à esquerda; alguns ocupam 2 linhas ("Heinz" / "Body#").
-  const labels = runs
-    .filter(r => r.x < CELL_BOX_RIGHT && r.y > FOOTER_TOP && r.str.trim() && !r.str.startsWith('Concentração:'))
-    .filter(r => r.size <= 10 && r.y < 600)
+  const box = runs
+    .filter(r => r.x < CELL_BOX_RIGHT && r.y > FOOTER_TOP && r.y < 600 && r.size <= 10 && r.str.trim() && !r.str.startsWith('Concentração:'))
     .sort((a, b) => b.y - a.y)
+  const keyRuns = box.filter(r => CELL_KEY_PARTS.has(r.str.trim()))
   const groups: TextRun[][] = []
-  for (const run of labels) {
+  for (const run of keyRuns) {
     const last = groups.at(-1)
     const prev = last?.at(-1)
     if (last && prev && prev.y - run.y <= CELL_LINE_GAP + 1.5) last.push(run)
     else groups.push([run])
   }
+  const near = (group: TextRun[], r: TextRun) => r.y <= group[0].y + 8 && r.y >= group[group.length - 1].y - 8
+  for (const run of box) {
+    if (!keyRuns.includes(run) && !groups.some(g => near(g, run))) plan.unknown.push({ page, label: run.str.trim() })
+  }
   for (const group of groups) {
     const key = group.map(r => r.str.trim()).join(' ')
     const pt = CELL_LABELS[key]
     if (!pt) { plan.unknown.push({ page, label: key }); continue }
+    const layered = box.filter(r => !group.includes(r) && near(group, r))
     const midY = (group[0].y + group[group.length - 1].y) / 2
     const centerX = (CELL_BOX_LEFT + CELL_BOX_RIGHT) / 2
     const firstY = midY + ((pt.length - 1) * CELL_LINE_GAP) / 2
     plan.ops.push({
       page, source: key,
-      covers: group.map(r => coverOf(r, WHITE)),
+      covers: [bandOf([...group, ...layered], CELL_BOX_LEFT + 0.5, CELL_BOX_RIGHT - 0.3, WHITE)],
       lines: pt.map((text, i) => ({
         text, centerX, y: firstY - i * CELL_LINE_GAP, size: group[0].size,
         maxWidth: CELL_BOX_RIGHT - CELL_BOX_LEFT - 4, color: BLACK,
@@ -103,17 +123,27 @@ function planCellPage(page: number, runs: TextRun[], plan: TranslationPlan) {
     })
   }
 
-  // "Percentual:0.19 Nst#/WBC" na barra marrom.
-  for (const run of runs) {
+  // "Percentual:0.19 Nst#/WBC" na barra marrom; a barra é coberta até o fim.
+  const bar = runs.filter(r => r.x >= PERCENT_BAR_LEFT - 1 && r.y > FOOTER_TOP && r.str.trim())
+  const parse = (run: TextRun) => {
     const m = /^Percentual:\s*(\S+)\s+(.+)\/(.+)$/.exec(run.str.trim())
-    if (!m) continue
-    const a = cellLabelInline(m[2].trim())
-    const b = cellLabelInline(m[3].trim())
-    if (!a || !b) { plan.unknown.push({ page, label: `${m[2]}/${m[3]}` }); continue }
+    if (!m) return null
+    return { value: m[1], raw: `${m[2].trim()}/${m[3].trim()}`, a: cellLabelInline(m[2].trim()), b: cellLabelInline(m[3].trim()) }
+  }
+  for (const run of bar) {
+    const p = parse(run)
+    if (!p) continue
+    const { a, b } = p
+    if (!a || !b) {
+      // Outra tradução já aplicada na mesma barra não é parâmetro desconhecido.
+      const original = bar.some(o => o !== run && Math.abs(o.y - run.y) <= 6 && !!parse(o)?.a && !!parse(o)?.b)
+      if (!original) plan.unknown.push({ page, label: p.raw })
+      continue
+    }
     plan.ops.push({
       page, source: run.str.trim(),
-      covers: [coverOf(run, SEAMATY_BROWN)],
-      lines: [{ text: `Percentual:${m[1]} ${a}/${b}`, x: run.x, y: run.y, size: run.size, maxWidth: PERCENT_BAR_RIGHT - run.x, color: WHITE }],
+      covers: [{ x: PERCENT_BAR_LEFT + 0.5, y: run.y - 6.4, w: PERCENT_BAR_RIGHT - PERCENT_BAR_LEFT - 0.5, h: 18.8, color: SEAMATY_BROWN }],
+      lines: [{ text: `Percentual:${p.value} ${a}/${b}`, x: run.x, y: run.y, size: run.size, maxWidth: PERCENT_BAR_RIGHT - run.x, color: WHITE }],
     })
   }
 }

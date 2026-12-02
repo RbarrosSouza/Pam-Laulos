@@ -32,7 +32,8 @@ function loadFont() {
 }
 
 export function translatedName(name: string) {
-  const base = name.replace(/\.pdf$/i, '')
+  // Reenvio de um PDF já traduzido não acumula sufixos ("- PT - PT").
+  const base = name.replace(/\.pdf$/i, '').replace(/(\s*-\s*PT)+$/i, '').replace(/_traduzido$/i, '')
   return `${base} - PT.pdf`
 }
 
