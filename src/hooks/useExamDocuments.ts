@@ -127,7 +127,7 @@ export function useDocumentCandidates(query: string) {
     queryKey: ['exam-document-candidates', auth.session?.user.id, trimmed],
     enabled: auth.membership && trimmed.length >= 2,
     queryFn: async () => {
-      const { data, error } = await supabase.rpc('search_exam_document_candidates', { p_query: trimmed, p_limit: 50 })
+      const { data, error } = await supabase.rpc('search_exam_document_candidates', { p_query: trimmed, p_limit: 500 })
       if (error) throw error
       let results = (data || []) as DocumentCandidate[]
 
@@ -137,7 +137,7 @@ export function useDocumentCandidates(query: string) {
         if (/qui/i.test(trimmed)) alt = trimmed.replace(/qui/gi, 'ki')
         else if (/ki/i.test(trimmed)) alt = trimmed.replace(/ki/gi, 'qui')
         else if (/chi/i.test(trimmed)) alt = trimmed.replace(/chi/gi, 'ki')
-        const { data: fallbackData } = await supabase.rpc('search_exam_document_candidates', { p_query: alt, p_limit: 50 })
+        const { data: fallbackData } = await supabase.rpc('search_exam_document_candidates', { p_query: alt, p_limit: 500 })
         if (fallbackData && fallbackData.length > 0) {
           results = fallbackData as DocumentCandidate[]
         }
