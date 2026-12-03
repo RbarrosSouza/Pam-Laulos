@@ -1,6 +1,6 @@
 // Dicionário fixo dos parâmetros do analisador Seamaty (laudo "Teste de sangue").
 // Tradução determinística: nenhum valor do exame passa por IA ou é reescrito.
-// Para incluir um parâmetro novo (ex.: bioquímica), adicione a chave exatamente
+// Para incluir um parâmetro novo, adicione a chave exatamente
 // como aparece no PDF original.
 
 /** Coluna "Ensaio" das páginas de tabela. */
@@ -53,6 +53,24 @@ export const TABLE_LABELS: Readonly<Record<string, string>> = {
   'P-LCC': 'Plaquetas grandes # (P-LCC)',
   'P-LCR': 'Plaquetas grandes % (P-LCR)',
   'PLT Clumps': 'Agregados plaquetários',
+
+  // Bioquímica (laudo "RESULTADO")
+  'ALB': 'Albumina (ALB)',
+  'TP': 'Proteínas totais (TP)',
+  'GLOB': 'Globulinas (GLOB)',
+  'A/G': 'Relação A/G',
+  'TB': 'Bilirrubina total (TB)',
+  'ALT': 'ALT (TGP)',
+  'ALP': 'Fosfatase alcalina (ALP)',
+  'CHE': 'Colinesterase (CHE)',
+  'AMY': 'Amilase (AMY)',
+  'Crea': 'Creatinina',
+  'UA': 'Ácido úrico',
+  'UREA': 'Ureia',
+  'U/C': 'Relação ureia/creatinina',
+  'GLU': 'Glicose',
+  'K': 'Potássio (K)',
+  'Na': 'Sódio (Na)',
 }
 
 /** Rótulos curtos das páginas de imagens de células (quadro estreito, até 2 linhas). */

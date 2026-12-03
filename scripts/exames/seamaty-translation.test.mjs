@@ -52,8 +52,8 @@ test('traduz a coluna Ensaio e ignora valores, cabeçalho e rodapé', () => {
 })
 
 test('parâmetro desconhecido é sinalizado, não descartado em silêncio', () => {
-  const plan = planTranslation([...tablePage, run(0, 'ALT', 39.2, 300)])
-  assert.deepEqual(plan.unknown, [{ page: 0, label: 'ALT' }])
+  const plan = planTranslation([...tablePage, run(0, 'XYZ', 39.2, 300)])
+  assert.deepEqual(plan.unknown, [{ page: 0, label: 'XYZ' }])
 })
 
 test('páginas de células: rótulo de 2 linhas e barra marrom', () => {
@@ -134,4 +134,39 @@ test('PDF sintético: valores preservados e rótulos em português', async () =>
   for (const kept of ['15.41', 'Concentração:0.03', 'Concentração:0.59', 'RDW-CV']) assert.ok(after.includes(kept), `sumiu "${kept}"`)
   const out = await PDFDocument.load(translated)
   assert.equal(out.getPageCount(), 2)
+})
+
+// Coordenadas reais do laudo Seamaty de bioquímica ("RESULTADO").
+const bioPage = [
+  run(0, 'RESULTADO', 244.8, 758.2, 18),
+  run(0, 'Nome animal:Nine', 38, 732.1),
+  run(0, 'Ensaio', 38, 645.3, 10),
+  run(0, 'Resultado', 168.1, 645.3, 10),
+  run(0, 'Órgão', 479.8, 645.3, 10),
+  ...['ALB', 'TP', 'GLOB', 'A/G', 'TB', 'ALT', 'ALP', 'CHE', 'AMY', 'Crea', 'UA', 'UREA', 'U/C', 'GLU', 'K'].map((s, i) => run(0, s, 38, 630.3 - i * 14.8)),
+  run(0, 'Na', 38, 397.5),
+  run(0, '2.8 g/dL', 168.1, 630.3),
+  run(0, 'Interpretação relatório', 38, 369.9, 10),
+  run(0, 'Ensaio', 38, 352.9, 10),
+  run(0, '*Este relatório é responsável apenas pela amostra de teste.', 38, 333.9, 10),
+  run(0, 'Endereço hospital:Rua X', 38, 317.9, 10),
+]
+
+test('bioquímica: reconhece o laudo, traduz os 16 parâmetros e respeita a coluna Resultado', () => {
+  assert.ok(looksLikeSeamatyReport(bioPage))
+  const plan = planTranslation(bioPage)
+  assert.deepEqual(plan.unknown, [], 'rodapé e "Interpretação relatório" não são parâmetros')
+  assert.equal(plan.ops.length, 16)
+  assert.equal(plan.ops.find(op => op.source === 'ALT').lines[0].text, 'ALT (TGP)')
+  for (const op of plan.ops) assert.ok(op.covers[0].x + op.covers[0].w < 168, `${op.source} invade Resultado`)
+})
+
+test('rótulos da bioquímica cabem na coluna estreita sem fonte menor que 7 pt', async () => {
+  const doc = await PDFDocument.create()
+  const { default: fontkit } = await import('@pdf-lib/fontkit')
+  doc.registerFontkit(fontkit)
+  const font = await doc.embedFont(fontBytes)
+  for (const key of ['ALB', 'TP', 'GLOB', 'A/G', 'TB', 'ALT', 'ALP', 'CHE', 'AMY', 'Crea', 'UA', 'UREA', 'U/C', 'GLU', 'K', 'Na']) {
+    assert.ok(font.widthOfTextAtSize(TABLE_LABELS[key], 7) <= 164 - 38, `"${TABLE_LABELS[key]}" não cabe`)
+  }
 })

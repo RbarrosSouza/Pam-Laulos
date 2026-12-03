@@ -67,7 +67,13 @@ const CELL_KEY_PARTS = new Set(Object.keys(CELL_LABELS).flatMap(k => k.split(' '
 function planTablePage(page: number, runs: TextRun[], plan: TranslationPlan) {
   const header = runs.find(r => r.str.trim() === 'Ensaio')
   if (!header) return
-  const column = runs.filter(r => r.x < TABLE_LABEL_MAX_X && r.y < header.y - 5 && r.y > FOOTER_TOP && r.str.trim() && !isNumeric(r.str.trim()))
+  // A coluna "Resultado" começa em ~200 no hemograma e em ~168 na bioquímica.
+  const resultHeader = runs.find(r => r.str.trim() === 'Resultado' && Math.abs(r.y - header.y) <= 3)
+  const columnEnd = resultHeader ? resultHeader.x - 4 : TABLE_LABEL_COLUMN_END
+  // Na bioquímica, "Interpretação relatório" e o rodapé ficam logo abaixo da tabela.
+  const tableEnd = runs.find(r => r.str.trim() === 'Interpretação relatório' && r.y < header.y)
+  const bottom = Math.max(FOOTER_TOP, tableEnd ? tableEnd.y + 5 : 0)
+  const column = runs.filter(r => r.x < TABLE_LABEL_MAX_X && r.y < header.y - 5 && r.y > bottom && r.str.trim() && !isNumeric(r.str.trim()))
   const known = column.filter(r => TABLE_LABELS[r.str.trim()] !== undefined)
   // Textos na mesma linha de um rótulo conhecido são camadas de outra tradução: serão cobertos.
   const sameRow = (a: TextRun, b: TextRun) => Math.abs(a.y - b.y) <= 3
@@ -82,8 +88,8 @@ function planTablePage(page: number, runs: TextRun[], plan: TranslationPlan) {
     if (pt === key && !layered.length) continue
     plan.ops.push({
       page, source: key,
-      covers: [bandOf([run, ...layered], run.x - 1, TABLE_LABEL_COLUMN_END, WHITE)],
-      lines: [{ text: pt, x: run.x, y: run.y, size: run.size, maxWidth: TABLE_LABEL_COLUMN_END - run.x, color: BLACK }],
+      covers: [bandOf([run, ...layered], run.x - 1, columnEnd, WHITE)],
+      lines: [{ text: pt, x: run.x, y: run.y, size: run.size, maxWidth: columnEnd - run.x, color: BLACK }],
     })
   }
 }
@@ -159,8 +165,8 @@ export function planTranslation(runs: TextRun[]): TranslationPlan {
   return plan
 }
 
-/** Confere se o PDF parece um laudo Seamaty "Teste de sangue". */
+/** Confere se o PDF parece um laudo Seamaty ("Teste de sangue" ou bioquímica "RESULTADO"). */
 export function looksLikeSeamatyReport(runs: TextRun[]): boolean {
   const text = new Set(runs.map(r => r.str.trim()))
-  return text.has('Ensaio') && (text.has('Teste de sangue') || text.has('WBC'))
+  return text.has('Ensaio') && (text.has('Teste de sangue') || text.has('WBC') || text.has('RESULTADO'))
 }
