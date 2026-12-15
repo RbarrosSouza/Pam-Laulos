@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { RefreshCw, Search, Check, LoaderCircle } from 'lucide-react'
 import { WhatsappLogo } from '@phosphor-icons/react/dist/csr/WhatsappLogo'
 import { toast } from 'sonner'
-import { useExamDocuments, useDocumentAction } from '@/hooks/useExamDocuments'
+import { useExamDocuments, useDocumentAction, DOCUMENT_PAGE_SIZE } from '@/hooks/useExamDocuments'
 import { useExamCards } from '@/hooks/useExamCards'
 import { documentLabel, documentIsOverdue } from '@/lib/document-status'
 import { triggerFireworksAt } from '@/lib/fireworks'
@@ -29,17 +29,54 @@ function examDate(doc: ExamDocument) {
   return /^(\d{2}\/\d{2}\/\d{4})$/.exec(value)?.[1] || null
 }
 
-function parseDaysInGroup(doc: ExamDocument): number {
-  if (!doc.oldest_group_sent_at) return 0
+function parseDaysInGroup(doc: ExamDocument): number | null {
+  if (!doc.oldest_group_sent_at) return null
   const sent = Date.parse(doc.oldest_group_sent_at)
-  if (!Number.isFinite(sent)) return 0
+  if (!Number.isFinite(sent)) return null
   const diffHours = (Date.now() - sent) / 3_600_000
-  return Math.floor(diffHours / 24)
+  return Math.max(0, Math.floor(diffHours / 24))
+}
+
+function renderGroupAgeBadge(days: number | null, variant: 'mobile' | 'desktop') {
+  if (days === null) {
+    return <span className="text-[hsl(var(--muted-foreground))] tabular">—</span>
+  }
+  if (days === 0) {
+    return <span className="text-[hsl(var(--muted-foreground))] tabular">hoje</span>
+  }
+  if (days === 1) {
+    return <span className="text-[hsl(var(--muted-foreground))] tabular">1 dia</span>
+  }
+  if (variant === 'mobile') {
+    return days >= 2 && days < 4 ? (
+      <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-400 tabular bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-900/50">
+        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+        {days} dias
+      </span>
+    ) : (
+      <span className="inline-flex items-center gap-1 font-semibold text-rose-600 dark:text-rose-400 tabular bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded-full border border-rose-200 dark:border-rose-900/50">
+        <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+        {days} dias
+      </span>
+    )
+  }
+  return days >= 2 && days < 4 ? (
+    <span className="inline-flex items-center gap-1 font-medium text-amber-700 tabular">
+      <span className="w-1 h-1 rounded-full bg-amber-500" />
+      {days} dias
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1 font-semibold text-rose-600 tabular">
+      <span className="w-1 h-1 rounded-full bg-rose-500" />
+      {days} dias
+    </span>
+  )
 }
 
 export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
   const navigate = useNavigate()
   const [activeSquare, setActiveSquare] = useState<CockpitSquareId>('contact')
+  const [page, setPage] = useState(0)
   const [search, setSearch] = useState('')
   const [urgentOnly, setUrgentOnly] = useState(false)
   const [completingIds, setCompletingIds] = useState<Set<string>>(new Set())
@@ -48,11 +85,12 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
 
   const deferredSearch = useDeferredValue(search)
   const action = useDocumentAction()
+  const pageSize = DOCUMENT_PAGE_SIZE || 25
 
   // Queries para cada pendência
-  const contactQuery = useExamDocuments(activeSquare === 'contact' ? deferredSearch : '', 'contact', 0)
-  const reviewQuery = useExamDocuments(activeSquare === 'review' ? deferredSearch : '', 'review', 0)
-  const groupQuery = useExamDocuments(activeSquare === 'group_failed' ? deferredSearch : '', 'group_failed', 0)
+  const contactQuery = useExamDocuments(activeSquare === 'contact' ? deferredSearch : '', 'contact', activeSquare === 'contact' ? page : 0)
+  const reviewQuery = useExamDocuments(activeSquare === 'review' ? deferredSearch : '', 'review', activeSquare === 'review' ? page : 0)
+  const groupQuery = useExamDocuments(activeSquare === 'group_failed' ? deferredSearch : '', 'group_failed', activeSquare === 'group_failed' ? page : 0)
   const labQuery = useExamCards({ status: ['aguardando_lab'] })
 
   // Contagens dos 4 quadrados
@@ -61,6 +99,20 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
     review: reviewQuery.data?.count ?? 0,
     group_failed: groupQuery.data?.count ?? 0,
     lab: labQuery.data?.length ?? 0,
+  }
+
+  const activeDocTotal = activeSquare === 'contact'
+    ? counts.contact
+    : activeSquare === 'review'
+      ? counts.review
+      : activeSquare === 'group_failed'
+        ? counts.group_failed
+        : 0
+  const totalPages = Math.max(1, Math.ceil(activeDocTotal / pageSize))
+
+  const handleSelectSquare = (square: CockpitSquareId) => {
+    setActiveSquare(square)
+    setPage(0)
   }
 
   // Documentos da fila ativa
@@ -174,7 +226,7 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
             <input
               type="text"
               value={search}
-              onChange={e => setSearch(e.target.value)}
+              onChange={e => { setSearch(e.target.value); setPage(0) }}
               placeholder="Buscar paciente, tutor, telefone ou exame..."
               className="w-full pl-8 pr-3 py-1.5 text-xs bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-lg focus:outline-none focus:border-[hsl(var(--primary))] text-[hsl(var(--foreground))]"
             />
@@ -196,7 +248,7 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
         {/* Quadrado 1: Falta contato */}
         <button
           type="button"
-          onClick={() => setActiveSquare('contact')}
+          onClick={() => handleSelectSquare('contact')}
           className={`cockpit-square ${activeSquare === 'contact' ? 'is-active' : ''}`}
         >
           <div className="cockpit-square-header">
@@ -211,7 +263,7 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
         {/* Quadrado 2: Falta cadastro */}
         <button
           type="button"
-          onClick={() => setActiveSquare('review')}
+          onClick={() => handleSelectSquare('review')}
           className={`cockpit-square ${activeSquare === 'review' ? 'is-active' : ''}`}
         >
           <div className="cockpit-square-header">
@@ -223,7 +275,7 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
         {/* Quadrado 3: Falta grupo */}
         <button
           type="button"
-          onClick={() => setActiveSquare('group_failed')}
+          onClick={() => handleSelectSquare('group_failed')}
           className={`cockpit-square ${activeSquare === 'group_failed' ? 'is-active' : ''}`}
         >
           <div className="cockpit-square-header">
@@ -236,7 +288,7 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
         {/* Quadrado 4: Aguardando lab */}
         <button
           type="button"
-          onClick={() => setActiveSquare('lab')}
+          onClick={() => handleSelectSquare('lab')}
           className={`cockpit-square ${activeSquare === 'lab' ? 'is-active' : ''}`}
         >
           <div className="cockpit-square-header">
@@ -258,14 +310,14 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
               {activeSquare === 'lab' && 'Amostras aguardando laudo externo'}
             </span>
             <span className="text-[hsl(var(--muted-foreground))] tabular">
-              ({activeSquare === 'lab' ? labCards.length : activeDocs.length})
+              ({activeSquare === 'lab' ? labCards.length : urgentOnly ? activeDocs.length : activeDocTotal})
             </span>
           </div>
 
           {activeSquare === 'contact' && (
             <button
               type="button"
-              onClick={() => setUrgentOnly(v => !v)}
+              onClick={() => { setUrgentOnly(v => !v); setPage(0) }}
               className="text-xs text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] inline-flex items-center gap-1.5 transition self-start sm:self-auto cursor-pointer"
             >
               <span className={`w-1.5 h-1.5 rounded-full ${urgentOnly ? 'bg-rose-500' : 'bg-slate-300'}`} />
@@ -304,21 +356,7 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
                       </div>
 
                       <div className="shrink-0 text-xs">
-                        {days === 0 ? (
-                          <span className="text-[hsl(var(--muted-foreground))] tabular">hoje</span>
-                        ) : days === 1 ? (
-                          <span className="text-[hsl(var(--muted-foreground))] tabular">1 dia</span>
-                        ) : days >= 2 && days < 4 ? (
-                          <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-400 tabular bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-900/50">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                            {days} dias
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 font-semibold text-rose-600 dark:text-rose-400 tabular bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded-full border border-rose-200 dark:border-rose-900/50">
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                            {days} dias
-                          </span>
-                        )}
+                        {renderGroupAgeBadge(days, 'mobile')}
                       </div>
                     </div>
 
@@ -416,21 +454,7 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
 
                         {/* No grupo (SLA em 1 linha limpa) */}
                         <td className="py-2.5 px-4 whitespace-nowrap">
-                          {days === 0 ? (
-                            <span className="text-[hsl(var(--muted-foreground))] tabular">hoje</span>
-                          ) : days === 1 ? (
-                            <span className="text-[hsl(var(--muted-foreground))] tabular">1 dia</span>
-                          ) : days >= 2 && days < 4 ? (
-                            <span className="inline-flex items-center gap-1 font-medium text-amber-700 tabular">
-                              <span className="w-1 h-1 rounded-full bg-amber-500" />
-                              {days} dias
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 font-semibold text-rose-600 tabular">
-                              <span className="w-1 h-1 rounded-full bg-rose-500" />
-                              {days} dias
-                            </span>
-                          )}
+                          {renderGroupAgeBadge(days, 'desktop')}
                         </td>
 
                         {/* AÇÃO: Contato + Bolinha de Check */}
@@ -470,6 +494,34 @@ export function CockpitDashboard({ onOpenCard }: CockpitDashboardProps) {
                 </div>
               )}
             </div>
+
+            {activeDocTotal > pageSize && (
+              <footer className="px-4 sm:px-5 py-3 border-t border-[hsl(var(--border))] flex items-center justify-between gap-3 text-xs text-[hsl(var(--muted-foreground))]">
+                <span className="tabular">
+                  {activeDocs.length
+                    ? `${page * pageSize + 1}–${Math.min((page + 1) * pageSize, activeDocTotal)} de ${activeDocTotal} · Página ${page + 1} de ${totalPages}`
+                    : `Página ${page + 1} de ${totalPages}`}
+                </span>
+                <nav className="flex items-center gap-2" aria-label="Paginação da lista">
+                  <button
+                    type="button"
+                    disabled={page === 0}
+                    onClick={() => setPage(current => Math.max(0, current - 1))}
+                    className="px-2.5 py-1 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                  >
+                    Anterior
+                  </button>
+                  <button
+                    type="button"
+                    disabled={(page + 1) * pageSize >= activeDocTotal}
+                    onClick={() => setPage(current => current + 1)}
+                    className="px-2.5 py-1 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                  >
+                    Próxima
+                  </button>
+                </nav>
+              </footer>
+            )}
           </>
         )}
 
