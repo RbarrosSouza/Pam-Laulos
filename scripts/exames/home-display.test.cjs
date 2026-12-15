@@ -158,33 +158,20 @@ check('read-only queue exposes a native named button and preserves tracking rout
   assert.doesNotMatch(html, /href="\/tracking\?status=/)
 })
 
-// Execute the adapter's callbacks using deterministic read-query doubles. Its
-// public surface does not expose any clinical write or status-change callback.
+// Execute the real Dashboard page wrapper around CockpitDashboard and TrackingDetail.
 let selected = null
-let selectionWrites = 0
 const opener = { current: null }
-const refreshed = []
 let realtimeSubscriptions = 0
-const read = (name, data) => ({ data, isLoading: false, error: null, isFetching: false, refetch: () => { refreshed.push(name) } })
-const readQueries = {
-  exame_pronto: read('ready', []),
-  no_grupo: read('group', [card('Current')]),
-  aguardando_lab: read('lab', []),
-}
-const summary = read('summary', { total_no_grupo: 50 })
 const { Dashboard } = load('src/pages/Dashboard.tsx', {
   react: {
-    useState: () => [selected, (value) => { selected = value; selectionWrites++ }],
-    useRef: () => opener, useMemo: (run) => run(),
+    useState: () => [selected, (value) => { selected = value }],
+    useRef: () => opener,
   },
   'react/jsx-runtime': require('react/jsx-runtime'),
   'framer-motion': { AnimatePresence: 'AnimatePresence' },
-  '@/components/dashboard/DashboardView': { DashboardView: 'DashboardView' },
+  '@/components/dashboard/CockpitDashboard': { CockpitDashboard: 'CockpitDashboard' },
   '@/components/tracking/TrackingDetail': { TrackingDetail: 'TrackingDetail' },
-  '@/hooks/useExamCards': { useExamCards: ({ status }) => readQueries[status[0]] },
-  '@/hooks/useExamCardStats': { useExamCardStats: () => summary },
   '@/hooks/useRealtimeExams': { useRealtimeExams: () => { realtimeSubscriptions++ } },
-  '@/hooks/useVets': { useVets: () => ({ data: [{ nome: 'Dra. Nome Completo', avatar_url: '/fixture-avatar.png' }] }) },
 })
 function nodes(value) {
   const values = []
@@ -198,54 +185,145 @@ function nodes(value) {
   return values
 }
 const adapter = () => nodes(Dashboard())
-const viewNode = (values) => values.find(node => node.type === 'DashboardView')
+const cockpitNode = (values) => values.find(node => node.type === 'CockpitDashboard')
 const detailNode = (values) => values.find(node => node.type === 'TrackingDetail')
 
-check('adapter refreshes all read queries without exposing mutations', () => {
-  const view = viewNode(adapter())
-  view.props.onRefresh()
-  assert.deepEqual(refreshed, ['summary', 'ready', 'group', 'lab'])
-  assert.equal(Object.keys(view.props).some(key => /submit|save|contact|move|delete/i.test(key)), false)
+check('Dashboard mounts CockpitDashboard and subscribes to realtime exams', () => {
+  const view = cockpitNode(adapter())
+  assert.ok(view)
   assert.ok(realtimeSubscriptions > 0)
-})
-check('detail selection uses latest query record, not the clicked snapshot', () => {
-  const first = viewNode(adapter())
-  first.props.onOpenCard(first.props.queues.no_grupo.cards[0], { isConnected: false })
-  readQueries.no_grupo.data = [card('Current', { client_name: 'Tutora Atualizada', vet_name: 'Dra. Atualizada' })]
-  const detail = detailNode(adapter())
-  assert.equal(detail.props.card.client_name, 'Tutora Atualizada')
-  assert.equal(detail.props.card.vet_name, 'Dra. Atualizada')
-})
-check('selection follows its card into another active queue', () => {
-  readQueries.no_grupo.data = []
-  readQueries.exame_pronto.data = [card('Current', { status: 'exame_pronto' })]
-  assert.equal(detailNode(adapter()).props.card.status, 'exame_pronto')
-})
-check('successful queue removal invalidates ID once so later arrivals do not reopen it', () => {
-  readQueries.exame_pronto.data = []
-  const before = selectionWrites
-  assert.equal(detailNode(adapter()), undefined)
-  assert.equal(selected, null)
-  adapter()
-  assert.equal(selectionWrites, before + 1)
-  readQueries.no_grupo.data = [card('Current')]
   assert.equal(detailNode(adapter()), undefined)
 })
-check('query failure cannot falsely invalidate the selected ID', () => {
-  selected = 'MissingDuringError'
-  readQueries.no_grupo.error = new Error('offline')
-  adapter()
-  assert.equal(selected, 'MissingDuringError')
-  readQueries.no_grupo.error = null
-  adapter()
-  assert.equal(selected, null)
-})
-check('manual detail close restores the connected opener and clears selection', () => {
+check('Dashboard opens TrackingDetail on card selection and restores opener focus on close', () => {
   let focusOptions
-  const first = viewNode(adapter())
-  first.props.onOpenCard(first.props.queues.no_grupo.cards[0], { isConnected: true, focus: (options) => { focusOptions = options } })
-  detailNode(adapter()).props.onClose()
+  const first = cockpitNode(adapter())
+  const sampleCard = card('Current')
+  first.props.onOpenCard(sampleCard, { isConnected: true, focus: (options) => { focusOptions = options } })
+  const detail = detailNode(adapter())
+  assert.equal(detail.props.card.id, 'Current')
+  detail.props.onClose()
   assert.equal(selected, null)
   assert.deepEqual(focusOptions, { preventScroll: true })
 })
+// CockpitDashboard checks: missing group date and pagination across tabs
+let cockpitSlots = []
+let cockpitCursor = 0
+const cockpitHooks = {
+  useState(initial) {
+    const index = cockpitCursor++
+    if (!(index in cockpitSlots)) cockpitSlots[index] = typeof initial === 'function' ? initial() : initial
+    return [cockpitSlots[index], value => { cockpitSlots[index] = typeof value === 'function' ? value(cockpitSlots[index]) : value }]
+  },
+  useRef(initial) {
+    const index = cockpitCursor++
+    if (!(index in cockpitSlots)) cockpitSlots[index] = { current: initial }
+    return cockpitSlots[index]
+  },
+  useMemo: fn => fn(),
+  useDeferredValue: value => value,
+}
+const cockpitCalls = []
+const cockpitData = {
+  contact: { documents: [], count: 0 },
+  review: { documents: [], count: 0 },
+  group_failed: { documents: [], count: 0 },
+}
+const { CockpitDashboard } = load('src/components/dashboard/CockpitDashboard.tsx', {
+  react: cockpitHooks,
+  'react/jsx-runtime': require('react/jsx-runtime'),
+  'react-router-dom': { Link: 'Link', useNavigate: () => () => {} },
+  'lucide-react': { RefreshCw: 'RefreshCw', Search: 'Search', Check: 'Check', LoaderCircle: 'LoaderCircle' },
+  '@phosphor-icons/react/dist/csr/WhatsappLogo': { WhatsappLogo: 'WhatsappLogo' },
+  sonner: { toast: { success() {}, error() {} } },
+  '@/hooks/useExamDocuments': {
+    DOCUMENT_PAGE_SIZE: 25,
+    useDocumentAction: () => ({ mutateAsync: async () => ({}) }),
+    useExamDocuments: (search, filter, pageArg) => {
+      cockpitCalls.push({ search, filter, page: pageArg })
+      return { data: cockpitData[filter], refetch() {} }
+    },
+  },
+  '@/hooks/useExamCards': { useExamCards: () => ({ data: [], refetch() {} }) },
+  '@/lib/document-status': {
+    documentLabel: (doc, key) => doc.extracted_data?.[key] || '',
+    documentIsOverdue: () => false,
+  },
+  '@/lib/fireworks': { triggerFireworksAt() {} },
+  './cockpit.css': {},
+})
+function collectNodes(tree) {
+  const found = []
+  function walk(value) {
+    if (Array.isArray(value)) return value.forEach(walk)
+    if (!value || typeof value !== 'object') return
+    found.push(value)
+    walk(value.props?.children)
+  }
+  walk(tree)
+  return found
+}
+const nodeText = value => Array.isArray(value)
+  ? value.map(nodeText).join('')
+  : value && typeof value === 'object'
+    ? nodeText(value.props?.children)
+    : value == null || value === false ? '' : String(value)
+const renderCockpit = () => {
+  cockpitCalls.length = 0
+  cockpitCursor = 0
+  return collectNodes(CockpitDashboard({}))
+}
+const cockpitDoc = (id, oldest_group_sent_at) => ({
+  id,
+  pet_id: `pet-${id}`,
+  contact_status: 'pending',
+  extracted_data: { pet_name: `Pet-${id}`, client_name: `Tutor-${id}`, exam_type: 'Hemograma' },
+  confirmed_data: {},
+  oldest_group_sent_at,
+  items: [{ exam_item_id: `item-${id}` }],
+})
+
+check('CockpitDashboard does not display "hoje" when oldest_group_sent_at is null', () => {
+  cockpitSlots = []
+  cockpitData.contact = {
+    documents: [cockpitDoc('without-group', null), cockpitDoc('today-group', new Date().toISOString())],
+    count: 2,
+  }
+  const tree = renderCockpit()
+  const rows = tree.filter(n => n.type === 'tr' && n.key)
+  assert.equal(rows.length, 2)
+  assert.doesNotMatch(nodeText(rows[0]), /hoje/)
+  assert.match(nodeText(rows[0]), /—/)
+  assert.match(nodeText(rows[1]), /hoje/)
+})
+
+check('CockpitDashboard paginates tabs with more than 25 items and resets page when switching tabs', () => {
+  cockpitSlots = []
+  const page0Docs = Array.from({ length: 25 }, (_, i) => cockpitDoc(`r-${i}`, null))
+  cockpitData.contact = { documents: [cockpitDoc('c-0', null)], count: 1 }
+  cockpitData.review = { documents: page0Docs, count: 80 }
+  cockpitData.group_failed = { documents: [], count: 0 }
+
+  let tree = renderCockpit()
+  const reviewBtn = tree.find(n => n.type === 'button' && nodeText(n).includes('Falta cadastro'))
+  reviewBtn.props.onClick()
+
+  tree = renderCockpit()
+  const prevBtn = tree.find(n => n.type === 'button' && nodeText(n) === 'Anterior')
+  const nextBtn = tree.find(n => n.type === 'button' && nodeText(n) === 'Próxima')
+  assert.ok(prevBtn && nextBtn)
+  assert.equal(prevBtn.props.disabled, true)
+  assert.equal(nextBtn.props.disabled, false)
+  assert.match(nodeText(tree.find(n => n.type === 'footer')), /1–25 de 80 · Página 1 de 4/)
+
+  nextBtn.props.onClick()
+  tree = renderCockpit()
+  assert.equal(cockpitCalls.find(c => c.filter === 'review')?.page, 1)
+  assert.match(nodeText(tree.find(n => n.type === 'footer')), /Página 2 de 4/)
+  assert.equal(tree.find(n => n.type === 'button' && nodeText(n) === 'Anterior').props.disabled, false)
+
+  tree.find(n => n.type === 'button' && nodeText(n).includes('Falta contato')).props.onClick()
+  tree = renderCockpit()
+  assert.equal(cockpitCalls.find(c => c.filter === 'contact')?.page, 0)
+})
+
 console.log(`${count} Home offline checks passed`)
