@@ -561,3 +561,128 @@ test('supports Data de Atendimento date label and compact Dr(a)/M.V requester ho
  assert.equal(mvOut.fields.requesting_vet_name, 'Thatiane');
 });
 
+test('supports Seamaty Horario teste (YYYY.MM.DD), Novolab Data de Aten, ECO patient-age header, Ultrasound OS date and accent-folded exam_type', () => {
+ const seamatyPage = 'seamaty\nNome animal:Mel Tutor:Thayna\nHorário teste:2026.12.14\n08:47:44 Tempo impressão:2026.12.16 01:32:02\nALT (TGP)\nCreatinina';
+ const seamatyOk = validateExamExtraction({ pages: [seamatyPage], totalPages: 1 }, {
+  choices: [{
+   message: {
+    content: JSON.stringify({
+     classification: 'exam', single_patient: true,
+     fields: { pet_name: 'Mel', client_name: 'Thayna', exam_type: 'ALT (TGP) + Creatinina', exam_date: '2026-12-14' },
+     evidence: [
+      { field: 'pet_name', page: 1, excerpt: 'Nome animal:Mel Tutor:Thayna' },
+      { field: 'client_name', page: 1, excerpt: 'Nome animal:Mel Tutor:Thayna' },
+      { field: 'exam_type', page: 1, excerpt: 'ALT (TGP)' },
+      { field: 'exam_type', page: 1, excerpt: 'Creatinina' },
+      { field: 'exam_date', page: 1, excerpt: 'Horário teste:2026.12.14' },
+     ],
+    }),
+   },
+  }],
+ });
+ assert.equal(seamatyOk.classification, 'exam');
+ assert.equal(seamatyOk.fields.exam_date, '2026-12-14');
+
+ const printDateRejected = validateExamExtraction({ pages: [seamatyPage], totalPages: 1 }, {
+  choices: [{
+   message: {
+    content: JSON.stringify({
+     classification: 'exam', single_patient: true,
+     fields: { pet_name: 'Mel', client_name: 'Thayna', exam_type: 'ALT (TGP) + Creatinina', exam_date: '2026-12-16' },
+     evidence: [
+      { field: 'pet_name', page: 1, excerpt: 'Nome animal:Mel Tutor:Thayna' },
+      { field: 'client_name', page: 1, excerpt: 'Nome animal:Mel Tutor:Thayna' },
+      { field: 'exam_type', page: 1, excerpt: 'ALT (TGP)' },
+      { field: 'exam_type', page: 1, excerpt: 'Creatinina' },
+      { field: 'exam_date', page: 1, excerpt: 'Tempo impressão:2026.12.16 01:32:02' },
+     ],
+    }),
+   },
+  }],
+ });
+ assert.equal(printDateRejected.fields.exam_date, null);
+
+ const novolabPage = 'Animal: BELLA Espécie : CANINA\nTutor: SILVIA CANDIDO\n4DX (EHRLICHIA, LYME, DIROFILARIA,ANAPLASMA)\nCódigo: 0100278 Data de Aten : 15/12/2026';
+ const novolabOut = validateExamExtraction({ pages: [novolabPage], totalPages: 1 }, {
+  choices: [{
+   message: {
+    content: JSON.stringify({
+     classification: 'exam', single_patient: true,
+     fields: { pet_name: 'BELLA', client_name: 'SILVIA CANDIDO', exam_type: '4DX (EHRLICHIA, LYME, DIROFILARIA,ANAPLASMA)', exam_date: '2026-12-15' },
+     evidence: [
+      { field: 'pet_name', page: 1, excerpt: 'Animal: BELLA' },
+      { field: 'client_name', page: 1, excerpt: 'Tutor: SILVIA CANDIDO' },
+      { field: 'exam_type', page: 1, excerpt: '4DX (EHRLICHIA, LYME, DIROFILARIA,ANAPLASMA)' },
+      { field: 'exam_date', page: 1, excerpt: 'Código: 0100278 Data de Aten : 15/12/2026' },
+     ],
+    }),
+   },
+  }],
+ });
+ assert.equal(novolabOut.classification, 'exam');
+ assert.equal(novolabOut.fields.exam_date, '2026-12-15');
+
+ const ecoPage = 'Mel 10 anos 15/12/2026\nCanino 3 kg Sup. Corp. 0,20\nYorkshire Terrier F Thayna\nEXAME ECOCARDIOGRÁFICO';
+ const ecoOut = validateExamExtraction({ pages: [ecoPage], totalPages: 1 }, {
+  choices: [{
+   message: {
+    content: JSON.stringify({
+     classification: 'exam', single_patient: true,
+     fields: { pet_name: 'Mel', client_name: 'Thayna', exam_type: 'EXAME ECOCARDIOGRÁFICO', exam_date: '2026-12-15' },
+     evidence: [
+      { field: 'pet_name', page: 1, excerpt: 'Mel 10 anos 15/12/2026' },
+      { field: 'client_name', page: 1, excerpt: 'Yorkshire Terrier F Thayna' },
+      { field: 'exam_type', page: 1, excerpt: 'EXAME ECOCARDIOGRÁFICO' },
+      { field: 'exam_date', page: 1, excerpt: 'Mel 10 anos 15/12/2026' },
+     ],
+    }),
+   },
+  }],
+ });
+ assert.equal(ecoOut.classification, 'exam');
+ assert.equal(ecoOut.fields.exam_date, '2026-12-15');
+
+ const usPage = 'OS: 232278 - 08/12/2026 ANIMAIS\nAnimal: Soneca\nTutor: Nathalie Pedron\nULTRASSOM ARTICULAR (1 ARTICULAÇAO)';
+ const usOut = validateExamExtraction({ pages: [usPage], totalPages: 1 }, {
+  choices: [{
+   message: {
+    content: JSON.stringify({
+     classification: 'exam', single_patient: true,
+     fields: { pet_name: 'Soneca', client_name: 'Nathalie Pedron', exam_type: 'ULTRASSOM ARTICULAR (1 ARTICULAÇAO)', exam_date: '2026-12-08' },
+     evidence: [
+      { field: 'pet_name', page: 1, excerpt: 'Animal: Soneca' },
+      { field: 'client_name', page: 1, excerpt: 'Tutor: Nathalie Pedron' },
+      { field: 'exam_type', page: 1, excerpt: 'ULTRASSOM ARTICULAR (1 ARTICULAÇAO)' },
+      { field: 'exam_date', page: 1, excerpt: 'OS: 232278 - 08/12/2026 ANIMAIS' },
+     ],
+    }),
+   },
+  }],
+ });
+ assert.equal(usOut.classification, 'exam');
+ assert.equal(usOut.fields.exam_date, '2026-12-08');
+
+ const accentBioPage = 'Paciente: JADE\nTutor: PAMELA\nData coleta: 14/12/2026\nALT (TGP)\nCREATININA\nURÉIA\nFA - FOSFATASE ALCALINA';
+ const accentBioOut = validateExamExtraction({ pages: [accentBioPage], totalPages: 1 }, {
+  choices: [{
+   message: {
+    content: JSON.stringify({
+     classification: 'exam', single_patient: true,
+     fields: { pet_name: 'JADE', client_name: 'PAMELA', exam_type: 'ALT (TGP) + Creatinina + Ureia + FA - FOSFATASE ALCALINA', exam_date: '2026-12-14' },
+     evidence: [
+      { field: 'pet_name', page: 1, excerpt: 'Paciente: JADE' },
+      { field: 'client_name', page: 1, excerpt: 'Tutor: PAMELA' },
+      { field: 'exam_date', page: 1, excerpt: 'Data coleta: 14/12/2026' },
+      { field: 'exam_type', page: 1, excerpt: 'ALT (TGP)' },
+      { field: 'exam_type', page: 1, excerpt: 'CREATININA' },
+      { field: 'exam_type', page: 1, excerpt: 'URÉIA' },
+      { field: 'exam_type', page: 1, excerpt: 'FA - FOSFATASE ALCALINA' },
+     ],
+    }),
+   },
+  }],
+ });
+ assert.equal(accentBioOut.classification, 'exam');
+ assert.equal(accentBioOut.fields.exam_type, 'ALT (TGP) + Creatinina + Ureia + FA - FOSFATASE ALCALINA');
+});
+
