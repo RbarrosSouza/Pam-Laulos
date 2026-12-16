@@ -4,6 +4,7 @@ export function validateExamExtraction(context, response) {
   const allowed = ['pet_name','client_name','exam_type','exam_date','lab_name','species','report_number','requesting_vet_name','requesting_vet_crmv'];
   const normalized = value => value.normalize('NFKC').replace(/\s+/gu, ' ').trim();
   const comparable = value => normalized(value).toLocaleLowerCase('pt-BR');
+  const folded = value => comparable(value).normalize('NFD').replace(/\p{M}/gu, '');
   const meaningful = value => typeof value === 'string' && /[\p{L}\p{N}]/u.test(value) && value.length <= 300;
   if (context.isVision) {
     if (!Number.isSafeInteger(context.totalPages) || context.totalPages < 1) return fallback('Paginação inválida; conferir documento');
@@ -47,6 +48,13 @@ export function validateExamExtraction(context, response) {
   }
   function occurrences(excerpt, value) {
     const haystack = comparable(excerpt), needle = comparable(value), hits = [];
+    for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
+      if (!/[\p{L}\p{N}]/u.test(haystack[at - 1] || '') && !/[\p{L}\p{N}]/u.test(haystack[at + needle.length] || '')) hits.push(at);
+    }
+    return hits;
+  }
+  function occurrencesFolded(excerpt, value) {
+    const haystack = folded(excerpt), needle = folded(value), hits = [];
     for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
       if (!/[\p{L}\p{N}]/u.test(haystack[at - 1] || '') && !/[\p{L}\p{N}]/u.test(haystack[at + needle.length] || '')) hits.push(at);
     }
@@ -101,8 +109,9 @@ export function validateExamExtraction(context, response) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value + 'T00:00:00Z')) || new Date(value + 'T00:00:00Z').toISOString().slice(0,10) !== value) return false;
     if (normalized(ev.excerpt).length <= 1500 && identificationTable(ev.excerpt).collectionDate === value) return true;
     const [year,month,day] = value.split('-');
-    const variants = [value, ...['/','.', '-'].flatMap(separator => [...new Set([day,String(Number(day))])].flatMap(d => [...new Set([month,String(Number(month))])].map(m => d + separator + m + separator + year)))];
-    const documentDateLabel = /(?:data\s+(?:(?:da|de|do)\s+)?(?:realiza[cç][aã]o(?:\s+(?:do|de)\s+exame)?|coleta|exame|atendimento|entrada|cadastro|abertura|pedido)|realiza[cç][aã]o(?:\s+(?:do|de)\s+exame)?|coleta|exame\s+realizado|realizad[oa]|coletad[oa]|atendimento|data\s+(?:(?:da|de|do)\s+)?(?:laudo|emiss[aã]o|assinatura)|laudo(?:\s+(?:emitido|realizado|assinado))?|emiss[aã]o|emitido|assinatura|assinado)(?:\s+em)?\s*[:=-]?\s*$/iu;
+    const variants = [value, year + '.' + month + '.' + day, year + '/' + month + '/' + day, ...['/','.', '-'].flatMap(separator => [...new Set([day,String(Number(day))])].flatMap(d => [...new Set([month,String(Number(month))])].map(m => d + separator + m + separator + year)))];
+    const documentDateLabel = /(?:data\s+(?:(?:da|de|do)\s+)?(?:realiza[cç][aã]o(?:\s+(?:do|de)\s+exame)?|coleta|exame|atendimento|aten\.?|entrada|cadastro|abertura|pedido)|realiza[cç][aã]o(?:\s+(?:do|de)\s+exame)?|coleta|exame\s+realizado|realizad[oa]|coletad[oa]|atendimento|(?:hor[aá]rio|hora|tempo|data)\s+(?:(?:de|do)\s+)?teste|test\s+time|data\s+(?:(?:da|de|do)\s+)?(?:laudo|emiss[aã]o|assinatura)|laudo(?:\s+(?:emitido|realizado|assinado))?|emiss[aã]o|emitido|assinatura|assinado)(?:\s+em)?\s*[:=-]?\s*$/iu;
+    const osDateLabel = /\bos\s*[:#-]?\s*\d{3,10}\s*[-–—/]\s*$/iu;
     const page = Array.isArray(context.pages) ? context.pages[ev.page - 1] : '', indexedExcerpt = indexed(ev.excerpt);
     for (const variant of variants) for (const at of occurrences(ev.excerpt, variant)) {
       // The label must immediately qualify this date, not some other date in the quote.
@@ -110,9 +119,18 @@ export function validateExamExtraction(context, response) {
       const prefix = (page && typeof ev.start === 'number' && ev.start > 0)
         ? page.slice(Math.max(0, rawStart - 160), rawStart)
         : ev.excerpt.slice(Math.max(0, at - 160), at);
-      const label = prefix.split(/\d{4}-\d{2}-\d{2}|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4}|[;.!?]/u).at(-1);
-      if (/\b(?:receb(?:ido|imento)|nascimento|nascido|n[aã]o)\b/iu.test(label)) continue;
-      if (documentDateLabel.test(normalized(label))) return true;
+      const label = prefix.split(/\d{4}[/.\-]\d{2}[/.\-]\d{2}|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4}|[;.!?]/u).at(-1);
+      if (/\b(?:receb(?:ido|imento)|nascimento|nascido|n[aã]o|impress[aã]o)\b/iu.test(label)) continue;
+      const normalizedLabel = normalized(label);
+      if (documentDateLabel.test(normalizedLabel) || osDateLabel.test(normalizedLabel)) return true;
+    }
+    if (fields.pet_name) {
+      for (const line of ev.excerpt.split(/\r\n?|\n/u)) {
+        const cleanLine = normalized(line);
+        if (!cleanLine || /\b(?:receb(?:ido|imento)|nascimento|nascido|n[aã]o|impress[aã]o)\b/iu.test(cleanLine)) continue;
+        if (!occurrencesFolded(cleanLine, fields.pet_name).length) continue;
+        if (variants.some(v => new RegExp('\\b\\d+(?:[.,]\\d+)?\\s*(?:anos?|meses?|m[eê]s|dias?|a|m)\\s+' + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:$|[^\\p{L}\\p{N}])', 'iu').test(cleanLine))) return true;
+      }
     }
     return false;
   }
@@ -236,7 +254,7 @@ export function validateExamExtraction(context, response) {
       const value = data.fields[field];
       if (value === null) { fields[field] = null; continue; }
       const examCandidates = candidates.filter(ev => ev.field === 'exam_type');
-      const direct = meaningful(value) && examCandidates.find(ev => occurrences(ev.excerpt, value).length > 0);
+      const direct = meaningful(value) && examCandidates.find(ev => occurrencesFolded(ev.excerpt, value).length > 0);
       if (direct) {
         fields.exam_type = value;
         evidence.push({field:direct.field,page:direct.page,excerpt:direct.excerpt});
@@ -244,8 +262,8 @@ export function validateExamExtraction(context, response) {
       }
       if (meaningful(value) && data.single_patient === true && typeof value === 'string' && value.includes(' + ')) {
         const parts = value.split(/\s+\+\s+/u).map(normalized).filter(Boolean);
-        const partMatches = parts.length >= 2 && parts.length <= 6 && parts.every(meaningful)
-          ? parts.map(part => examCandidates.find(ev => occurrences(ev.excerpt, part).length > 0))
+        const partMatches = parts.length >= 2 && parts.length <= 12 && parts.every(meaningful)
+          ? parts.map(part => examCandidates.find(ev => occurrencesFolded(ev.excerpt, part).length > 0))
           : [];
         if (partMatches.length === parts.length && partMatches.every(Boolean)) {
           fields.exam_type = parts.join(' + ');
