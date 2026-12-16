@@ -394,3 +394,47 @@ test('an external message ID prohibits POST even if a stale caller labels the ta
   });
   assert.equal(result.status, 'sent'); assert.equal(begins, 0);
 });
+
+test('sendGroupOnce syncs group members before dispatch when group contact ID is present', async () => {
+  const events = [];
+  const c = client(async (url, init) => {
+    events.push(`${init.method}:${new URL(url).pathname}${new URL(url).search}`);
+    assert.equal(init.redirect, 'manual');
+    assert.equal(init.headers.api_access_token, cfg.apiAccessToken);
+    if (init.method === 'GET') return json({ ...group, meta: { sender: { id: 22, identifier: cfg.groupJid } } });
+    if (url.includes('/sync_group')) return json({ synced: true }, 200);
+    return json({ id: 100, status: 'sent', account_id: 1, inbox_id: 2, conversation_id: 23 });
+  }, { groupSyncWaitMs: 0 });
+  const result = await c.sendGroupOnce(task, pdf, {
+    beginDispatch: async () => { events.push('beginDispatch'); return { dispatch_allowed: true }; },
+  });
+  assert.equal(result.status, 'submitted');
+  assert.deepEqual(events, [
+    'GET:/api/v1/accounts/1/conversations/23',
+    'POST:/api/v1/accounts/1/contacts/22/sync_group?inbox_id=2',
+    'beginDispatch',
+    'POST:/api/v1/accounts/1/conversations/23/messages',
+  ]);
+});
+
+test('sync_group errors or rate-limits never block preflight or group dispatch', async () => {
+  for (const syncBehavior of [
+    () => json({ error: 'rate limited' }, 429),
+    () => json({ error: 'server error' }, 500),
+    () => { throw new Error('network error'); },
+  ]) {
+    let posts = 0, begins = 0;
+    const c = client(async (url, init) => {
+      if (init.method === 'GET') return json({ ...group, meta: { sender: { id: 22, identifier: cfg.groupJid } } });
+      if (url.includes('/sync_group')) return syncBehavior();
+      posts++;
+      return json({ id: 100, status: 'sent', account_id: 1, inbox_id: 2, conversation_id: 23 });
+    }, { groupSyncWaitMs: 10 });
+    const result = await c.sendGroupOnce(task, pdf, {
+      beginDispatch: async () => { begins++; return { dispatch_allowed: true }; },
+    });
+    assert.equal(result.status, 'submitted');
+    assert.equal(begins, 1);
+    assert.equal(posts, 1);
+  }
+});
