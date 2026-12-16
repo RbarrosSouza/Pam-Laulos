@@ -20,6 +20,7 @@ export interface ChatwootConfig {
   maxBytes?: number;
   timeoutMs?: number;
   maxReconcilePages?: number;
+  groupSyncWaitMs?: number;
   documentBaseUrl?: string;
 }
 export interface VerifiedPdf { bytes: Uint8Array; sha256: string; sizeBytes: number }
@@ -184,9 +185,11 @@ export function createChatwootClient(config: ChatwootConfig, dependencies: Chatw
   if (typeof config.apiAccessToken !== "string" || !config.apiAccessToken || /[\x00-\x20\x7f]/.test(config.apiAccessToken)) fail("chatwoot_credential_invalid");
   if (!/^\d{6,32}(?:-\d{1,20})?@g\.us$/.test(config.groupJid)) fail("group_jid_invalid");
   const maxBytes = config.maxBytes ?? MAX_PDF_BYTES, timeoutMs = config.timeoutMs ?? 25_000, maxPages = config.maxReconcilePages ?? 20;
+  const groupSyncWaitMs = config.groupSyncWaitMs ?? 8_000;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_PDF_BYTES
     || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000
-    || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 100) fail("chatwoot_limits_invalid");
+    || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 100
+    || !Number.isSafeInteger(groupSyncWaitMs) || groupSyncWaitMs < 0 || groupSyncWaitMs > 20_000) fail("chatwoot_limits_invalid");
   if (config.documentBaseUrl) publicOrigin(config.documentBaseUrl);
   if ((config.allowedAttachmentOrigins?.length ?? 0) > 20) fail("attachment_origins_invalid");
   const attachmentOrigins = new Set([base, ...(config.allowedAttachmentOrigins || []).map(publicOrigin)]);
@@ -240,6 +243,38 @@ export function createChatwootClient(config: ChatwootConfig, dependencies: Chatw
     if (providerId(body.id) !== id || providerId(body.inbox_id) !== inbox) fail("conversation_scope_mismatch");
     assertScope(body, id);
     return body;
+  }
+  async function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+    if (ms <= 0) return;
+    if (signal?.aborted) fail("request_aborted");
+    await new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = () => {
+        if (timer !== undefined) clearTimeout(timer);
+        reject(new ChatwootFallbackError("request_aborted"));
+      };
+      timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+  async function syncGroupMembers(conversation: Json, signal?: AbortSignal): Promise<void> {
+    const meta = object(conversation.meta) ? conversation.meta : {};
+    const sender = object(meta.sender) ? meta.sender : object(conversation.contact) ? conversation.contact : {};
+    if (sender.id == null) return;
+    const contactId = providerId(sender.id);
+    const syncUrl = `${base}/api/v1/accounts/${account}/contacts/${contactId}/sync_group?inbox_id=${inbox}`;
+    try {
+      const synced = await request(syncUrl, { method: "POST", headers: { api_access_token: config.apiAccessToken } }, async response => {
+        void response.body?.cancel().catch(() => {});
+        return response.status >= 200 && response.status < 300;
+      }, signal);
+      if (synced) await waitWithSignal(groupSyncWaitMs, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+    }
   }
   async function verifyGroup(signal?: AbortSignal): Promise<Json> {
     const conversation = await getConversation(group, signal);
@@ -341,8 +376,9 @@ export function createChatwootClient(config: ChatwootConfig, dependencies: Chatw
     if (task.status !== "reserved") fail("dispatch_not_reserved");
     let form: FormData, content: string;
     try {
-      await verifyGroup(signal);
+      const groupConversation = await verifyGroup(signal);
       await verifyPdf(pdf.bytes, { sha256: task.sha256, sizeBytes: task.sizeBytes }, maxBytes);
+      await syncGroupMembers(groupConversation, signal);
       const presentation = prepareFallbackCaption(task, config.documentBaseUrl);
       content = presentation.content;
       form = new FormData();
