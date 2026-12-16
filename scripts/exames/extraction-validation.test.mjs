@@ -470,3 +470,94 @@ test('vision mode rejects unevidenced fields, invalid calendar dates or multiple
  assert.equal(outBirth.classification, 'review');
 });
 
+test('wrapped breed in identification header preserves collection date and expands short requester header', () => {
+ const wrappedHeader = [
+  'Clínica veterinária Médico veterinário CRMV',
+  'CLÍNICA MODELO Ana Beatriz Souza 12345',
+  'Paciente Idade Sexo',
+  'OLIVIA MARIA 5a Fêmea',
+  'Responsável Raça Data coleta',
+  'BARBARA Canino / WEST WHITE HIGHLAND',
+  'TERRIER',
+  '11/12/2026',
+ ].join('\n');
+ const report = ['HOPELAB\n' + wrappedHeader + '\nERITROGRAMA\nHemácias 6,0\nLEUCOGRAMA\nLeucócitos 9,0\nPLAQUETOGRAMA\nPlaquetas 250'];
+ const shortVet = wrappedHeader.split('\n').slice(0, 2).join('\n');
+ const data = {
+  classification: 'exam', single_patient: true,
+  fields: { pet_name: 'OLIVIA MARIA', client_name: 'BARBARA', exam_type: 'Hemograma', exam_date: '2026-12-11', requesting_vet_name: 'Ana Beatriz Souza', requesting_vet_crmv: null },
+  evidence: [
+   { field: 'pet_name', page: 1, excerpt: 'Paciente Idade Sexo\nOLIVIA MARIA 5a Fêmea' },
+   { field: 'client_name', page: 1, excerpt: 'Responsável Raça Data coleta\nBARBARA Canino / WEST WHITE HIGHLAND\nTERRIER\n11/12/2026' },
+   { field: 'exam_date', page: 1, excerpt: 'Responsável Raça Data coleta\nBARBARA Canino / WEST WHITE HIGHLAND\nTERRIER\n11/12/2026' },
+   { field: 'requesting_vet_name', page: 1, excerpt: shortVet },
+  ],
+ };
+ const out = validateExamExtraction({ pages: report, totalPages: 1 }, { choices: [{ message: { content: JSON.stringify(data) } }] });
+ assert.equal(out.classification, 'exam');
+ assert.equal(out.fields.exam_date, '2026-12-11');
+ assert.equal(out.fields.requesting_vet_name, 'Ana Beatriz Souza');
+ assert.equal(out.evidence.find(ev => ev.field === 'requesting_vet_name').excerpt, wrappedHeader);
+});
+
+test('composite + exam types pass when each component has literal evidence for single patient, and reject inferred or unverified ones', () => {
+ const report = ['Pet: MEL\nTutor: FABIANA\nData coleta: 09/12/2026\nALT (TGP)\nResultado: 45 U/L\nFosfatase Alcalina\nResultado: 80 U/L\nCreatinina\nResultado: 1,1 mg/dL'];
+ const data = {
+  classification: 'exam', single_patient: true,
+  fields: { pet_name: 'MEL', client_name: 'FABIANA', exam_type: 'ALT (TGP) + Fosfatase Alcalina + Creatinina', exam_date: '2026-12-09' },
+  evidence: [
+   { field: 'pet_name', page: 1, excerpt: 'Pet: MEL' },
+   { field: 'client_name', page: 1, excerpt: 'Tutor: FABIANA' },
+   { field: 'exam_date', page: 1, excerpt: 'Data coleta: 09/12/2026' },
+   { field: 'exam_type', page: 1, excerpt: 'ALT (TGP)' },
+   { field: 'exam_type', page: 1, excerpt: 'Fosfatase Alcalina' },
+   { field: 'exam_type', page: 1, excerpt: 'Creatinina' },
+  ],
+ };
+ const ok = validateExamExtraction({ pages: report, totalPages: 1 }, { choices: [{ message: { content: JSON.stringify(data) } }] });
+ assert.equal(ok.classification, 'exam');
+ assert.equal(ok.fields.exam_type, 'ALT (TGP) + Fosfatase Alcalina + Creatinina');
+ assert.equal(ok.evidence.filter(ev => ev.field === 'exam_type').length, 3);
+
+ const bad = structuredClone(data);
+ bad.fields.exam_type = 'ALT (TGP) + Uréia';
+ const rejected = validateExamExtraction({ pages: report, totalPages: 1 }, { choices: [{ message: { content: JSON.stringify(bad) } }] });
+ assert.equal(rejected.classification, 'review');
+ assert.equal(rejected.fields.exam_type, null);
+});
+
+test('supports Data de Atendimento date label and compact Dr(a)/M.V requester honorifics', () => {
+ const page = 'Animal: CESAR\nTutor: ANA\nEXAME BIOQUÍMICO\nCódigo 0099256 Data de Atendimento: 15/01/2026\nSolicitante: Dr(a)Pamela Brenda Decio Barros de Souza\nAuxiliar: M.V Thatiane';
+ const data = {
+  classification: 'exam', single_patient: true,
+  fields: { pet_name: 'CESAR', client_name: 'ANA', exam_type: 'EXAME BIOQUÍMICO', exam_date: '2026-01-15', requesting_vet_name: 'Pamela Brenda Decio Barros de Souza' },
+  evidence: [
+   { field: 'pet_name', page: 1, excerpt: 'Animal: CESAR' },
+   { field: 'client_name', page: 1, excerpt: 'Tutor: ANA' },
+   { field: 'exam_type', page: 1, excerpt: 'EXAME BIOQUÍMICO' },
+   { field: 'exam_date', page: 1, excerpt: 'Código 0099256 Data de Atendimento: 15/01/2026' },
+   { field: 'requesting_vet_name', page: 1, excerpt: 'Solicitante: Dr(a)Pamela Brenda Decio Barros de Souza' },
+  ],
+ };
+ const out = validateExamExtraction({ pages: [page], totalPages: 1 }, { choices: [{ message: { content: JSON.stringify(data) } }] });
+ assert.equal(out.classification, 'exam');
+ assert.equal(out.fields.exam_date, '2026-01-15');
+ assert.equal(out.fields.requesting_vet_name, 'Pamela Brenda Decio Barros de Souza');
+
+ const mvPage = 'Paciente: Menina\nTutor: Rafael Cordonet\nData do Exame: 04/12/2026\nRELATÓRIO ULTRASSONOGRÁFICO\nSolicitante: M.V Thatiane';
+ const mvData = {
+  classification: 'exam', single_patient: true,
+  fields: { pet_name: 'Menina', client_name: 'Rafael Cordonet', exam_type: 'RELATÓRIO ULTRASSONOGRÁFICO', exam_date: '2026-12-04', requesting_vet_name: 'Thatiane' },
+  evidence: [
+   { field: 'pet_name', page: 1, excerpt: 'Paciente: Menina' },
+   { field: 'client_name', page: 1, excerpt: 'Tutor: Rafael Cordonet' },
+   { field: 'exam_type', page: 1, excerpt: 'RELATÓRIO ULTRASSONOGRÁFICO' },
+   { field: 'exam_date', page: 1, excerpt: 'Data do Exame: 04/12/2026' },
+   { field: 'requesting_vet_name', page: 1, excerpt: 'Solicitante: M.V Thatiane' },
+  ],
+ };
+ const mvOut = validateExamExtraction({ pages: [mvPage], totalPages: 1 }, { choices: [{ message: { content: JSON.stringify(mvData) } }] });
+ assert.equal(mvOut.classification, 'exam');
+ assert.equal(mvOut.fields.requesting_vet_name, 'Thatiane');
+});
+

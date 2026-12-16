@@ -78,9 +78,20 @@ export function validateExamExtraction(context, response) {
         else if (patient && /\p{L}/u.test(patient[1])) result.patient = patient[1];
       }
       if (/^(?:respons[aá]vel|tutor(?:a)?)\s+ra[cç]a\s+data\s+(?:(?:da|de)\s+)?coleta$/iu.test(header)) {
-        const dates = next.match(/\d{1,2}[/.-]\d{1,2}[/.-]\d{4}|\d{4}-\d{2}-\d{2}/gu) || [];
-        if (dates.length === 1 && next.endsWith(dates[0]) && /\p{L}/u.test(next.slice(0,-dates[0].length))) {
-          result.guardian = columnar ? values[0] : next.slice(0,-dates[0].length).trim(); result.guardianColumnar = columnar; result.collectionDate = printedDateISO(dates[0]);
+        let combined = next, span = 1;
+        let dates = combined.match(/\d{1,2}[/.-]\d{1,2}[/.-]\d{4}|\d{4}-\d{2}-\d{2}/gu) || [];
+        while (!dates.length && row + span + 1 < rows.length && span < 4) {
+          const extra = normalized(rows[row + 1 + span]);
+          if (/^(?:cl[ií]nica\s+veterin[aá]ria|paciente|pet|animal|nome\s+do\s+paciente|respons[aá]vel|tutor(?:a)?|liberado\s+por|assinatura)/iu.test(extra)) break;
+          combined += ' ' + extra;
+          span++;
+          dates = combined.match(/\d{1,2}[/.-]\d{1,2}[/.-]\d{4}|\d{4}-\d{2}-\d{2}/gu) || [];
+        }
+        const useColumnar = span === 1 && columnar;
+        if (dates.length === 1 && combined.endsWith(dates[0]) && /\p{L}/u.test(combined.slice(0,-dates[0].length))) {
+          result.guardian = useColumnar ? values[0] : combined.slice(0,-dates[0].length).trim();
+          result.guardianColumnar = useColumnar;
+          result.collectionDate = printedDateISO(dates[0]);
         }
       }
     }
@@ -91,7 +102,7 @@ export function validateExamExtraction(context, response) {
     if (normalized(ev.excerpt).length <= 1500 && identificationTable(ev.excerpt).collectionDate === value) return true;
     const [year,month,day] = value.split('-');
     const variants = [value, ...['/','.', '-'].flatMap(separator => [...new Set([day,String(Number(day))])].flatMap(d => [...new Set([month,String(Number(month))])].map(m => d + separator + m + separator + year)))];
-    const documentDateLabel = /(?:data\s+(?:(?:da|de|do)\s+)?(?:realiza[cç][aã]o(?:\s+(?:do|de)\s+exame)?|coleta|exame)|realiza[cç][aã]o(?:\s+(?:do|de)\s+exame)?|coleta|exame\s+realizado|realizad[oa]|coletad[oa]|data\s+(?:(?:da|de|do)\s+)?(?:laudo|emiss[aã]o|assinatura)|laudo(?:\s+(?:emitido|realizado|assinado))?|emiss[aã]o|emitido|assinatura|assinado)(?:\s+em)?\s*[:=-]?\s*$/iu;
+    const documentDateLabel = /(?:data\s+(?:(?:da|de|do)\s+)?(?:realiza[cç][aã]o(?:\s+(?:do|de)\s+exame)?|coleta|exame|atendimento|entrada|cadastro|abertura|pedido)|realiza[cç][aã]o(?:\s+(?:do|de)\s+exame)?|coleta|exame\s+realizado|realizad[oa]|coletad[oa]|atendimento|data\s+(?:(?:da|de|do)\s+)?(?:laudo|emiss[aã]o|assinatura)|laudo(?:\s+(?:emitido|realizado|assinado))?|emiss[aã]o|emitido|assinatura|assinado)(?:\s+em)?\s*[:=-]?\s*$/iu;
     const page = Array.isArray(context.pages) ? context.pages[ev.page - 1] : '', indexedExcerpt = indexed(ev.excerpt);
     for (const variant of variants) for (const at of occurrences(ev.excerpt, variant)) {
       // The label must immediately qualify this date, not some other date in the quote.
@@ -119,17 +130,22 @@ export function validateExamExtraction(context, response) {
         || !/^(?:respons[aá]vel|tutor(?:a)?)\s+ra[cç]a\s+data\s+(?:(?:da|de)\s+)?coleta$/iu.test(normalized(block[4][0]))) continue;
       const short = page.slice(block[0].index, block[1].index + block[1][0].length);
       if (normalized(ev.excerpt) !== normalized(short) || ev.start < block[0].index || ev.end > block[1].index + block[1][0].length) continue;
-      const start = block[0].index, end = block[5].index + block[5][0].length;
-      const excerpt = page.slice(start, end);
-      if (excerpt.length <= 1500) return {...ev, start, end, excerpt};
+      const start = block[0].index;
+      for (let last = at + 5; last < Math.min(rows.length, at + 9); last++) {
+        const end = rows[last].index + rows[last][0].length;
+        const excerpt = page.slice(start, end);
+        if (excerpt.length > 1500) break;
+        if (identificationTable(excerpt).collectionDate) return {...ev, start, end, excerpt};
+      }
     }
     return null;
   }
 
   function supportsRequester(ev, value, field) {
     const quote = normalized(ev.excerpt);
-    const label = /(?:solicitante|requisitante|solicitad[oa]\s+por)\s*[:=\-]?\s*(?:(?:dr|dra|doutor|doutora)\.?\s+)?$/iu;
-    const genericLabel = /m[eé]dic[oa]\s+veterin[aá]ri[oa]\s*[:=\-]?\s*(?:(?:dr|dra|doutor|doutora)\.?\s+)?$/iu;
+    const honorific = '(?:(?:dr\\s*\\(\\s*a\\s*\\)|dr|dra|doutor|doutora|m\\.?\\s*v\\.?)\\.?\\s*)?';
+    const label = new RegExp('(?:solicitante|requisitante|solicitad[oa]\\s+por)\\s*[:=\\-]?\\s*' + honorific + '$', 'iu');
+    const genericLabel = new RegExp('m[eé]dic[oa]\\s+veterin[aá]ri[oa]\\s*[:=\\-]?\\s*' + honorific + '$', 'iu');
     const otherRole = /(?:laudante|radiologista|assinad[oa]|assinatura|signat[aá]rio|liberad[oa]\s+por|\bRT\b|respons[aá]vel\s+(?:(?:pelo|do)\s+laudo|t[eé]cnico))/iu;
     const table = identificationTable(ev.excerpt);
     const inlinePatient = fields.pet_name && occurrences(quote,fields.pet_name).some(at => /\b(?:paciente|pet|animal|nome\s+do\s+paciente)\s*[:=\-]\s*$/iu.test(quote.slice(0,at)));
@@ -212,8 +228,36 @@ export function validateExamExtraction(context, response) {
   const candidates = data.evidence.flatMap(locateEvidence);
   const hemogram = hemogramEvidence();
   for (const field of allowed) {
-    if (field === 'exam_type' && hemogram) {
-      fields.exam_type = hemogram.value; evidence.push(...hemogram.evidence); continue;
+    if (field === 'exam_type') {
+      if (hemogram) {
+        fields.exam_type = hemogram.value; evidence.push(...hemogram.evidence); continue;
+      }
+      if (!Object.hasOwn(data.fields, field)) continue;
+      const value = data.fields[field];
+      if (value === null) { fields[field] = null; continue; }
+      const examCandidates = candidates.filter(ev => ev.field === 'exam_type');
+      const direct = meaningful(value) && examCandidates.find(ev => occurrences(ev.excerpt, value).length > 0);
+      if (direct) {
+        fields.exam_type = value;
+        evidence.push({field:direct.field,page:direct.page,excerpt:direct.excerpt});
+        continue;
+      }
+      if (meaningful(value) && data.single_patient === true && typeof value === 'string' && value.includes(' + ')) {
+        const parts = value.split(/\s+\+\s+/u).map(normalized).filter(Boolean);
+        const partMatches = parts.length >= 2 && parts.length <= 6 && parts.every(meaningful)
+          ? parts.map(part => examCandidates.find(ev => occurrences(ev.excerpt, part).length > 0))
+          : [];
+        if (partMatches.length === parts.length && partMatches.every(Boolean)) {
+          fields.exam_type = parts.join(' + ');
+          const seen = new Set();
+          for (const ev of partMatches) {
+            const key = ev.page + '\0' + ev.excerpt;
+            if (!seen.has(key)) { seen.add(key); evidence.push({field:ev.field,page:ev.page,excerpt:ev.excerpt}); }
+          }
+          continue;
+        }
+      }
+      fields.exam_type = null; invalid.push(field); continue;
     }
     if (!Object.hasOwn(data.fields, field)) continue;
     const value = data.fields[field];

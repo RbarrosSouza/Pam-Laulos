@@ -381,3 +381,32 @@ test('processing prompt preserves table roles, a single patient across signers a
  assert(!prompt.includes('exam_type deve ser uma expressão literal'));
  assert.equal(body.messages[1].content,'texto fictício');
 });
+
+test('processing workflow routes OpenAI errors to OpenRouter fallback and retries via Registrar falha de processamento',async()=>{
+ const w=workflows.processing;
+ assert.equal(w.settings.saveDataErrorExecution,'none');
+ assert.equal(n(w,'Extrair dados estruturados').onError,'continueErrorOutput');
+ assert.equal(w.connections['Extrair dados estruturados'].main[0][0].node,'Resposta da IA válida');
+ assert.equal(w.connections['Extrair dados estruturados'].main[1][0].node,'Extrair dados estruturados (fallback)');
+ assert.equal(w.connections['Resposta da IA válida'].main[0][0].node,'Validar JSON e evidências');
+ assert.equal(w.connections['Resposta da IA válida'].main[1][0].node,'Extrair dados estruturados (fallback)');
+ const fb=n(w,'Extrair dados estruturados (fallback)');
+ assert.equal(fb.parameters.nodeCredentialType,'openRouterApi');
+ assert.equal(fb.credentials.openRouterApi.id,'SELECT_OPENROUTER_CREDENTIAL');
+ assert.equal(fb.onError,'continueErrorOutput');
+ assert.equal(w.connections['Extrair dados estruturados (fallback)'].main[0][0].node,'Resposta do fallback válida');
+ assert.equal(w.connections['Extrair dados estruturados (fallback)'].main[1][0].node,'Formatar falha do extrator');
+ assert.equal(w.connections['Resposta do fallback válida'].main[0][0].node,'Validar JSON e evidências');
+ assert.equal(w.connections['Resposta do fallback válida'].main[1][0].node,'Formatar falha do extrator');
+ assert.equal(w.connections['Formatar falha do extrator'].main[0][0].node,'Registrar falha de processamento');
+ const task={id:'processing-task',lease_token:'lease',document:{id:docId}};
+ const formatted=await asyncCode(w,'Formatar falha do extrator',{json:{statusCode:429,error:{message:'Quota exceeded sk-secret-12345'}}},{'Preparar classificação ou revisão':[{json:{task,text:'Pet secreto: Luna'}}]});
+ assert.equal(formatted[0].json.task.document.id,docId);
+ assert.match(formatted[0].json.extractorFailureReason,/429/);
+ assert(!formatted[0].json.extractorFailureReason.includes('sk-secret-12345'));
+ assert(!formatted[0].json.extractorFailureReason.includes('Luna'));
+ const failPayload=plain(expression(n(w,'Registrar falha de processamento').parameters.jsonBody,formatted[0].json,{'Tarefa disponível':{json:task}}));
+ assert.equal(failPayload.action,'task_result');
+ assert.equal(failPayload.payload.outcome.status,'failed');
+ assert.equal(failPayload.payload.outcome.error,formatted[0].json.extractorFailureReason);
+});
