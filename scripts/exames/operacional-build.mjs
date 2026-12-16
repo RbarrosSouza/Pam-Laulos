@@ -25,6 +25,7 @@ export const CREDENTIALS=Object.freeze({
  worker:{id:'SELECT_WORKER_HEADER',name:'Select exam worker header'},
  chatwoot:{id:'SELECT_CHATWOOT_CREDENTIAL',name:'Select Chatwoot credential'},
  extractor:{id:'SELECT_OPENAI_CREDENTIAL',name:'Select OpenAI credential'},
+ openrouter:{id:'SELECT_OPENROUTER_CREDENTIAL',name:'Select OpenRouter credential'},
 });
 const inRoot=target=>{const relative=path.relative(ROOT,path.resolve(target));return relative===''||(!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative));};
 function applyHopelabIntake(workflow){
@@ -67,12 +68,14 @@ function applyNotificationPresentation(workflow, kind){
   const request=node('Extrair dados estruturados').parameters;
   request.jsonBody=request.jsonBody.replace('pdfBase64}}]','pdfBase64} }]');
   const legacyDateInstruction='exam_date é a data explicitamente identificada no documento como realização do exame ou coleta. Nunca use data de recebimento do email, emissão ou assinatura como substituta; se a data de realização/coleta não estiver clara, retorne null.';
-  const instruction='exam_date é a data do exame informada no documento. Priorize a data de realização ou coleta quando indicada; na ausência dela, use a Data do Laudo ou data de emissão ou assinatura do laudo. Nunca use data de recebimento do email, nascimento ou rodapé genérico. Retorne null apenas se não houver data documental identificável.';
-  request.jsonBody=request.jsonBody.replace(legacyDateInstruction,instruction).replace(' Data do Laudo, emissão e assinatura não comprovam realização/coleta.','');
+  const instruction='exam_date é a data do exame informada no documento. Priorize a data de realização ou coleta quando indicada; na ausência dela, use a Data do Laudo, data de atendimento/entrada/cadastro ou data de emissão/assinatura do laudo. Nunca use data de recebimento do email, nascimento ou rodapé genérico. Retorne null apenas se não houver data documental identificável.';
+  const priorInstruction='exam_date é a data do exame informada no documento. Priorize a data de realização ou coleta quando indicada; na ausência dela, use a Data do Laudo ou data de emissão ou assinatura do laudo. Nunca use data de recebimento do email, nascimento ou rodapé genérico. Retorne null apenas se não houver data documental identificável.';
+  request.jsonBody=request.jsonBody.replace(legacyDateInstruction,instruction).replace(priorInstruction,instruction).replace(' Data do Laudo, emissão e assinatura não comprovam realização/coleta.','');
   if(!request.jsonBody.includes(instruction))request.jsonBody=request.jsonBody.replace('Ausências são null; não invente data.', 'Ausências são null; não invente data. '+instruction);
   const previousIdentityInstruction='Copie pet_name e client_name por inteiro, exatamente como impressos, incluindo todos os sobrenomes e nomes compostos; nunca reduza ao primeiro nome nem complete usando conhecimento externo. Acompanhante do Exame pode identificar o tutor quando aparece claramente no bloco de identificação do paciente. exam_type deve ser uma expressão literal presente no PDF (por exemplo RELATÓRIO RADIOGRÁFICO); não componha ou parafraseie modalidade e região. Cada valor não nulo precisa de evidência na própria página. Copie os trechos de evidência com seus rótulos e mantenha as quebras de linha existentes.';
-  const identityInstruction='Copie pet_name e client_name por inteiro, exatamente como impressos, incluindo todos os sobrenomes e nomes compostos; nunca reduza ao primeiro nome nem complete usando conhecimento externo. Acompanhante do Exame ou Responsável pode identificar o tutor quando aparece no bloco de identificação do paciente. Tipos de exame devem ter títulos documentais comprovados. Exceção comercial: ERITROGRAMA, LEUCOGRAMA e PLAQUETOGRAMA, quando os três são seções atuais com resultados do mesmo paciente, formam Hemograma; cite os três títulos reais, sem inventar uma ocorrência literal de Hemograma. Se o arquivo também contém CREATININA e/ou UREIA, preserve os exames adicionais na composição Hemograma + Creatinina + Ureia, incluindo somente os títulos efetivamente presentes e evidência própria para cada um. Não normalize menções históricas, canceladas ou apenas solicitadas. Nos demais casos, mantenha o título literal, sem compor modalidade e região. Cada valor não nulo precisa de evidência na própria página. Copie os trechos de evidência com seus rótulos e mantenha as quebras de linha existentes.';
-  request.jsonBody=request.jsonBody.replace(previousIdentityInstruction,identityInstruction);
+  const priorIdentityInstruction='Copie pet_name e client_name por inteiro, exatamente como impressos, incluindo todos os sobrenomes e nomes compostos; nunca reduza ao primeiro nome nem complete usando conhecimento externo. Acompanhante do Exame ou Responsável pode identificar o tutor quando aparece no bloco de identificação do paciente. Tipos de exame devem ter títulos documentais comprovados. Exceção comercial: ERITROGRAMA, LEUCOGRAMA e PLAQUETOGRAMA, quando os três são seções atuais com resultados do mesmo paciente, formam Hemograma; cite os três títulos reais, sem inventar uma ocorrência literal de Hemograma. Se o arquivo também contém CREATININA e/ou UREIA, preserve os exames adicionais na composição Hemograma + Creatinina + Ureia, incluindo somente os títulos efetivamente presentes e evidência própria para cada um. Não normalize menções históricas, canceladas ou apenas solicitadas. Nos demais casos, mantenha o título literal, sem compor modalidade e região. Cada valor não nulo precisa de evidência na própria página. Copie os trechos de evidência com seus rótulos e mantenha as quebras de linha existentes.';
+  const identityInstruction='Copie pet_name e client_name por inteiro, exatamente como impressos, incluindo todos os sobrenomes e nomes compostos; nunca reduza ao primeiro nome nem complete usando conhecimento externo. Acompanhante do Exame ou Responsável pode identificar o tutor quando aparece no bloco de identificação do paciente. Tipos de exame devem ter títulos documentais comprovados. Exceção comercial: ERITROGRAMA, LEUCOGRAMA e PLAQUETOGRAMA, quando os três são seções atuais com resultados do mesmo paciente, formam Hemograma; cite os três títulos reais, sem inventar uma ocorrência literal de Hemograma. Se o arquivo também contém CREATININA e/ou UREIA, preserve os exames adicionais na composição Hemograma + Creatinina + Ureia, incluindo somente os títulos efetivamente presentes e evidência própria para cada um. Não normalize menções históricas, canceladas ou apenas solicitadas. Se houver vários exames/painéis realizados (ex.: bioquímicos com várias dosagens), junte até 6 títulos literais efetivamente presentes separados por " + " (ex.: "ALT (TGP) + Creatinina + Ureia") com evidência própria para cada título, sem inventar título genérico ausente do PDF. Nos demais casos, mantenha o título literal, sem compor modalidade e região. Cada valor não nulo precisa de evidência na própria página. Copie os trechos de evidência com seus rótulos e mantenha as quebras de linha existentes.';
+  request.jsonBody=request.jsonBody.replace(previousIdentityInstruction,identityInstruction).replace(priorIdentityInstruction,identityInstruction);
   if(!request.jsonBody.includes(identityInstruction))request.jsonBody=request.jsonBody.replace(instruction,instruction+' '+identityInstruction);
   request.jsonBody=request.jsonBody.replace('report_number:null|string}', 'report_number:null|string,requesting_vet_name:null|string,requesting_vet_crmv:null|string}');
   const previousRequesterInstruction='requesting_vet_name é exclusivamente o nome completo explicitamente rotulado como Solicitante, Requisitante ou Solicitado por. Não use o nome do radiologista, laudante, signatário, laboratório ou responsável técnico. requesting_vet_crmv é o CRMV com UF desse mesmo solicitante, apenas quando identificado no mesmo bloco; um número sem UF é null. Na ausência desse solicitante explícito, ambos são null; isso não impede o envio do exame. Cite evidência própria para cada campo, incluindo o rótulo e, para o CRMV, também o nome do solicitante. Não complete nomes pelo cadastro nem pela assinatura do laudo.';
@@ -81,6 +84,36 @@ function applyNotificationPresentation(workflow, kind){
   if(!request.jsonBody.includes(requesterInstruction))request.jsonBody=request.jsonBody.replace(identityInstruction,identityInstruction+' '+requesterInstruction);
   const headerInstruction='Determine single_patient pela identidade do paciente e do tutor ao longo das páginas. Vários exames, várias páginas ou profissionais diferentes em Liberado por não significam vários pacientes. Se o mesmo paciente e tutor se repetem, single_patient pode ser true; mantenha false quando houver identidades distintas ou dúvida real. Para tabelas de identificação, associe cada valor à sua coluna: na linha Responsável | Raça | Data coleta, a data é a última coluna de valores; inclua as duas linhas na evidência da data, sem tomar nascimento ou recebimento como coleta.';
   if(!request.jsonBody.includes(headerInstruction))request.jsonBody=request.jsonBody.replace(requesterInstruction,requesterInstruction+' '+headerInstruction);
+  const upsert=(name,type,typeVersion,position,parameters,extra={})=>{
+   const hex=crypto.createHash('sha256').update('pamvet-processing-resilience:'+name).digest('hex');
+   const id=hex.slice(0,8)+'-'+hex.slice(8,12)+'-5'+hex.slice(13,16)+'-a'+hex.slice(17,20)+'-'+hex.slice(20,32);
+   const existing=workflow.nodes.find(item=>item.name===name);
+   if(existing){Object.assign(existing,{parameters,...extra});return existing;}
+   const added={id,name,type:'n8n-nodes-base.'+type,typeVersion,position,parameters,...extra};
+   workflow.nodes.push(added);return added;
+  };
+  const connect=(from,outputs)=>{workflow.connections[from]={main:outputs.map(names=>names.map(name=>({node:name,type:'main',index:0})))};};
+  const extractor=node('Extrair dados estruturados');
+  extractor.onError='continueErrorOutput';
+  extractor.retryOnFail=false;
+  const fallbackBody=request.jsonBody
+   .replace("$('Configuração').first().json.extractorModel","$('Configuração').first().json.fallbackExtractorModel")
+   .replace("$json.isVision&&$json.pdfBase64","$('Preparar classificação ou revisão').item.json.isVision&&$('Preparar classificação ou revisão').item.json.pdfBase64")
+   .replace("+$json.text", "+$('Preparar classificação ou revisão').item.json.text")
+   .replace("+$json.pdfBase64","+$('Preparar classificação ou revisão').item.json.pdfBase64")
+   .replace(":$json.text",":$('Preparar classificação ou revisão').item.json.text");
+  const conditionParams=expression=>({conditions:{options:{caseSensitive:true,leftValue:'',typeValidation:'strict',version:2},conditions:[{id:'extractor-response-valid',leftValue:expression,rightValue:true,operator:{type:'boolean',operation:'equals'}}],combinator:'and'},options:{}});
+  upsert('Resposta da IA válida','if',2.2,[1800,-160],conditionParams("={{ Boolean($json?.choices?.[0]?.message?.content) && !$json?.error }}"));
+  upsert('Extrair dados estruturados (fallback)','httpRequest',4.2,[1680,40],{...clone(request),url:"={{ $('Configuração').first().json.fallbackExtractorUrl }}",nodeCredentialType:'openRouterApi',jsonBody:fallbackBody,options:{...clone(request.options),timeout:35000}},{retryOnFail:false,onError:'continueErrorOutput',credentials:{openRouterApi:clone(CREDENTIALS.openrouter)}});
+  upsert('Resposta do fallback válida','if',2.2,[1920,40],conditionParams("={{ Boolean($json?.choices?.[0]?.message?.content) && !$json?.error }}"));
+  upsert('Formatar falha do extrator','code',2,[2400,140],{jsCode:"const context=$('Preparar classificação ou revisão').item.json;\nconst code=$json?.statusCode||$json?.httpCode||$json?.error?.status||$json?.error?.code||'error';\nconst raw=typeof $json?.error?.message==='string'?$json.error.message:typeof $json?.message==='string'?$json.message:typeof $json?.description==='string'?$json.description:'';\nconst clean=String(raw).replace(/sk-[A-Za-z0-9_-]+/g,'[redacted]').replace(/\\s+/g,' ').trim().slice(0,140);\nreturn [{json:{task:context.task,extractorFailureReason:'Extrator indisponível ('+String(code).slice(0,24)+(clean?': '+clean:'')+'); nova tentativa agendada'}}];"});
+  const failNode=node('Registrar falha de processamento');
+  if(!failNode.parameters.jsonBody.includes('extractorFailureReason'))failNode.parameters.jsonBody=failNode.parameters.jsonBody.replace('"Falha no processamento; original preservado"','($json.extractorFailureReason||"Falha no processamento; original preservado")');
+  connect('Extrair dados estruturados',[['Resposta da IA válida'],['Extrair dados estruturados (fallback)']]);
+  connect('Resposta da IA válida',[['Validar JSON e evidências'],['Extrair dados estruturados (fallback)']]);
+  connect('Extrair dados estruturados (fallback)',[['Resposta do fallback válida'],['Formatar falha do extrator']]);
+  connect('Resposta do fallback válida',[['Validar JSON e evidências'],['Formatar falha do extrator']]);
+  connect('Formatar falha do extrator',[['Registrar falha de processamento']]);
  }
  if(kind==='group'){
   const prepare=node('Preparar PDF e correlação');
@@ -273,7 +306,7 @@ export async function buildWorkflows(settings={}){
    if(node.name==='Configuração')node.parameters.jsCode=node.parameters.jsCode.replace(configLiteral(workflow),JSON.stringify(config,null,2));
    if(node.parameters.jsCode)node.parameters.jsCode=node.parameters.jsCode.replace('const EXPECTED_MAILBOX='+JSON.stringify(CONFIG.mailbox), 'const EXPECTED_MAILBOX='+JSON.stringify(config.mailbox));
    for(const type of Object.keys(node.credentials||{})){
-    const ref=type==='oAuth2Api'?(node.name.startsWith('Gmail -')?refs.gmail:refs.drive):type==='httpHeaderAuth'?refs.worker:type==='chatwootApi'?refs.chatwoot:type==='openAiApi'?refs.extractor:null;
+    const ref=type==='oAuth2Api'?(node.name.startsWith('Gmail -')?refs.gmail:refs.drive):type==='httpHeaderAuth'?refs.worker:type==='chatwootApi'?refs.chatwoot:type==='openAiApi'?refs.extractor:type==='openRouterApi'?refs.openrouter:null;
     if(!ref)throw new Error('Unsupported operational credential type');
     node.credentials[type]=clone(ref);
    }
