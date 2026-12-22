@@ -22,9 +22,10 @@ const clientKeys=[];
 const authCalls=[];
 const readWarnings=[];
 let missingObjectCode='404';
+let signedUrlMissing=false;
 let docs, tasks, stageClaimed=true, uploadFails=false, recorded=[], composioCalls=[], composioFails=false, driveFetchEnabled=false, intakeClaim=null, v2SourceReserved=false, deleteStorageFails=false, stagedExcluded=false;
 function reset() {
-  missingObjectCode='404'; readWarnings.length=0; objects.clear(); calls.length=0; clientKeys.length=0; authCalls.length=0; recorded=[];
+  missingObjectCode='404'; signedUrlMissing=false; readWarnings.length=0; objects.clear(); calls.length=0; clientKeys.length=0; authCalls.length=0; recorded=[];
   env.set("EXAM_INGESTION_API_KEY","fixture-worker-secret"); stageClaimed=true; uploadFails=false;
   env.delete('EXAM_INTAKE_MONITOR_API_KEY'); intakeClaim=null; v2SourceReserved=false;
   deleteStorageFails=false;
@@ -71,7 +72,7 @@ const client={
       if(uploadFails) return {error:{statusCode:'503'}};
       if(objects.has(`${bucket}:${path}`)) return {error:{statusCode:'409'}};
       objects.set(`${bucket}:${path}`,new Uint8Array(bytes));return {error:null};},
-    async createSignedUrl(path,ttl){calls.push({op:'signed',bucket,path,ttl});return {data:{signedUrl:'https://fixture.invalid/signed-private-url'},error:null}},
+    async createSignedUrl(path,ttl){calls.push({op:'signed',bucket,path,ttl});return signedUrlMissing ? {data:null,error:{statusCode:'404'}} : {data:{signedUrl:'https://fixture.invalid/signed-private-url'},error:null}},
     async remove(paths){calls.push({op:'remove',bucket,paths});if(deleteStorageFails)return {error:{statusCode:'503'}};for(const path of paths)objects.delete(`${bucket}:${path}`);return {error:null}},
   }}},
   async rpc(name,args){calls.push({op:'rpc',name,args});
@@ -390,6 +391,42 @@ await check('private Storage stays first even with Composio selected but unconfi
   objects.set(`exam_documents_staging:${documentId}/original.pdf`,fixtureBytes);
   assert.equal((await request('file',{document_id:documentId},'fixture-user-token')).status,200);
   assert.equal(composioCalls.length,0);assert.equal(calls.some(c=>c.op==='fetch'),false);
+});
+await check('missing staging object on saved document falls back to Google Drive for file and attach_nexus',async()=>{
+  docs[0].file_status='saved';docs[0].drive_file_id='fixture-drive';docs[0].drive_folder_id='fixture-folder';
+  env.set('GOOGLE_DRIVE_ACCESS_TOKEN','fixture-oauth');driveFetchEnabled=true;
+  const fileRes=await request('file',{document_id:documentId},'fixture-user-token');
+  assert.equal(fileRes.status,200);assert.deepEqual(new Uint8Array(await fileRes.arrayBuffer()),fixtureBytes);
+  assert.equal(calls.filter(c=>c.op==='fetch').length,2);
+  objects.delete(`exam_documents_private:${petId}/${documentId}/original.pdf`);calls.length=0;
+  const nexusRes=await request('attach_nexus',{delivery_id:taskId,lease_token:token});
+  assert.equal(nexusRes.status,200);
+  assert.equal(calls.filter(c=>c.op==='fetch').length,2);
+  assert.equal(calls.find(c=>c.name==='complete_exam_document_delivery').args.p_outcome.storage_path,`${petId}/${documentId}/original.pdf`);
+});
+await check('missing staging object does NOT fall back to Drive when file_status is pending',async()=>{
+  docs[0].file_status='pending';docs[0].drive_file_id='fixture-drive';docs[0].drive_folder_id='fixture-folder';
+  env.set('GOOGLE_DRIVE_ACCESS_TOKEN','fixture-oauth');driveFetchEnabled=true;
+  const res=await request('file',{document_id:documentId},'fixture-user-token');
+  assert.equal(res.status,503);assert.equal(calls.some(c=>c.op==='fetch'),false);
+});
+await check('missing private storage object does NOT fall back to Drive',async()=>{
+  docs[0].file_status='saved';docs[0].storage_bucket='exam_documents_private';docs[0].storage_path=`${petId}/${documentId}/original.pdf`;
+  docs[0].drive_file_id='fixture-drive';docs[0].drive_folder_id='fixture-folder';
+  env.set('GOOGLE_DRIVE_ACCESS_TOKEN','fixture-oauth');driveFetchEnabled=true;
+  const res=await request('file',{document_id:documentId},'fixture-user-token');
+  assert.equal(res.status,503);assert.equal(calls.some(c=>c.op==='fetch'),false);
+});
+await check('non-404 staging error does NOT fall back to Drive',async()=>{
+  missingObjectCode='503';docs[0].file_status='saved';docs[0].drive_file_id='fixture-drive';docs[0].drive_folder_id='fixture-folder';
+  env.set('GOOGLE_DRIVE_ACCESS_TOKEN','fixture-oauth');driveFetchEnabled=true;
+  const res=await request('file',{document_id:documentId},'fixture-user-token');
+  assert.equal(res.status,503);assert.equal(calls.some(c=>c.op==='fetch'),false);
+});
+await check('file_url directs to authenticated file action when staging is missing on saved Drive document',async()=>{
+  signedUrlMissing=true;docs[0].file_status='saved';docs[0].drive_file_id='fixture-drive';
+  const res=await request('file_url',{document_id:documentId},'fixture-user-token');
+  assert.equal(res.status,409);assert.match((await res.json()).error,/Original no Drive/);
 });
 await check('signed URLs expire and never become permanent document fields',async()=>{
   const res=await request('file_url',{document_id:documentId},'fixture-user-token');assert.equal(res.status,200);

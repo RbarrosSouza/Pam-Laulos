@@ -139,6 +139,11 @@ test('group uses only verified original destination, one multipart POST, timeout
 test('worker lease recovery and real backend contracts remain available; no dependency on another workflow ID',()=>{
  for(const [kind,w]of Object.entries(workflows)){assert(w.nodes.some(x=>x.parameters.jsonBody?.includes(kind==='group'?"'group_reconcile'":'"reconcile"')));assert(!w.nodes.some(x=>x.type.endsWith('executeWorkflow')));}
  const nexus=workflows.nexus;const payload=expression(n(nexus,'Anexar e verificar no backend').parameters.jsonBody,{id:'delivery',lease_token:'lease'});assert.deepEqual(plain(payload),{action:'attach_nexus',payload:{delivery_id:'delivery',lease_token:'lease'}});
+ const failExpr=n(nexus,'Registrar falha de anexação').parameters.jsonBody;
+ const evalNexusFail=json=>plain(expression(failExpr,json,{'Tarefa disponível':{json:{id:'delivery',lease_token:'lease'}}}));
+ assert.equal(evalNexusFail({error:{response:{body:{code:'EXAM_DOCUMENT_ERROR',error:'Arquivo privado indisponível; preservar pendência'}}}}).payload.outcome.error,'Arquivo privado indisponível; preservar pendência');
+ assert.equal(evalNexusFail({error:{message:'503 - {"error":"Arquivo privado indisponível; preservar pendência","code":"EXAM_DOCUMENT_ERROR"}'}}).payload.outcome.error,'Arquivo privado indisponível; preservar pendência');
+ assert.equal(evalNexusFail({error:{message:'502 Bad Gateway <html>proxy</html>'}}).payload.outcome.error,'Anexação não confirmada; preservar pendência');
  assert(n(workflows.processing,'Persistir extração e revisão').parameters.jsonBody.includes('delivery_id'));assert(n(workflows.processing,'Persistir extração e revisão').parameters.jsonBody.includes('extraction:'));
 });
 
