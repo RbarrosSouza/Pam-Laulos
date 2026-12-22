@@ -40,6 +40,27 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+function isStorageMissingError(err: unknown): boolean {
+  const e = err as { statusCode?: unknown; status?: unknown } | null | undefined;
+  if (!e) return false;
+  return ['404', '400', 'NoSuchKey', 'not_found'].includes(String(e.statusCode)) || e.status === 404;
+}
+
+async function readDriveBytes(doc: Json): Promise<ArrayBuffer> {
+  const mode = Deno.env.get("EXAM_DRIVE_READER") || "oauth";
+  if (mode === "composio") {
+    // Explicit opt-in only. A failed consumer read never falls back to another account/OAuth.
+    // This adapter limits streaming to 20 MiB; the existing OAuth/storage limit stays unchanged.
+    return await readComposioDriveOriginal({ fileId: doc.drive_file_id, folderId: doc.drive_folder_id, sha256: doc.sha256, sizeBytes: doc.size_bytes },
+      composioReaderConfig((name) => Deno.env.get(name)));
+  }
+  if (mode === "oauth") {
+    return await readOAuthDriveOriginal({ fileId: doc.drive_file_id, folderId: doc.drive_folder_id, sha256: doc.sha256, sizeBytes: doc.size_bytes },
+      oauthDriveReaderConfig((name) => Deno.env.get(name)));
+  }
+  error("Modo de leitura Drive inválido no servidor", 503);
+}
+
 // Restrict redirect following to prevent a compromised external file URL from reaching internal services.
 async function readDocumentBytes(client: SupabaseClient, doc: Json): Promise<ArrayBuffer> {
   const bucket = (doc.storage_bucket || doc.staging_bucket) as string | undefined;
@@ -48,21 +69,17 @@ async function readDocumentBytes(client: SupabaseClient, doc: Json): Promise<Arr
   if (bucket && path) {
     if (!['exam_documents_private', 'exam_documents_staging'].includes(bucket)) error("Bucket de documento inválido", 409);
     const { data, error: storageError } = await client.storage.from(bucket).download(path);
-    if (storageError || !data) error("Arquivo privado indisponível; preservar pendência", 503);
+    if (storageError || !data) {
+      if (!doc.storage_bucket && bucket === 'exam_documents_staging' && isStorageMissingError(storageError)
+        && doc.file_status === 'saved' && typeof doc.drive_file_id === 'string' && doc.drive_file_id.length > 0) {
+        return await readDriveBytes(doc);
+      }
+      error("Arquivo privado indisponível; preservar pendência", 503);
+    }
     bytes = await data.arrayBuffer();
   } else if (typeof doc.drive_file_id === "string") {
-    const mode = Deno.env.get("EXAM_DRIVE_READER") || "oauth";
-    if (mode === "composio") {
-      // Explicit opt-in only. A failed consumer read never falls back to another account/OAuth.
-      // This adapter limits streaming to 20 MiB; the existing OAuth/storage limit stays unchanged.
-      bytes = await readComposioDriveOriginal({ fileId: doc.drive_file_id, folderId: doc.drive_folder_id, sha256: doc.sha256, sizeBytes: doc.size_bytes },
-        composioReaderConfig((name) => Deno.env.get(name)));
-    } else if (mode === "oauth") {
-      bytes = await readOAuthDriveOriginal({ fileId: doc.drive_file_id, folderId: doc.drive_folder_id, sha256: doc.sha256, sizeBytes: doc.size_bytes },
-        oauthDriveReaderConfig((name) => Deno.env.get(name)));
-    } else error("Modo de leitura Drive inválido no servidor", 503);
     // Both original readers already check length, PDF signature and SHA-256.
-    return bytes;
+    return await readDriveBytes(doc);
   } else error("Documento ainda não tem arquivo preservado", 409);
   if (bytes.byteLength > 52428800 || bytes.byteLength !== Number(doc.size_bytes)) error("Tamanho do original diverge do registro", 409);
   if (await sha256(bytes) !== doc.sha256) error("Integridade do original divergente; revisão necessária", 409);
@@ -314,7 +331,13 @@ Deno.serve(async (req: Request) => {
         const path = doc.storage_path || doc.staging_path;
         if (!bucket || !path) error("Original no Drive: use a ação file autenticada", 409);
         const { data, error: signError } = await service.storage.from(String(bucket)).createSignedUrl(String(path), 60);
-        if (signError || !data) error("Não foi possível abrir o arquivo privado", 503);
+        if (signError || !data) {
+          if (!doc.storage_bucket && bucket === 'exam_documents_staging' && isStorageMissingError(signError)
+            && doc.file_status === 'saved' && typeof doc.drive_file_id === 'string' && doc.drive_file_id.length > 0) {
+            error("Original no Drive: use a ação file autenticada", 409);
+          }
+          error("Não foi possível abrir o arquivo privado", 503);
+        }
         return response({ url: data.signedUrl, expires_in: 60, document_id: doc.id });
       }
       case "upload": {

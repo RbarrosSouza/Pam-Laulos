@@ -210,6 +210,9 @@ function applyPipelineLatency(workflow,kind){
   connect('Reconciliar reservas vencidas',[['Restaurar rodada']]);connect('Restaurar rodada',[['Orçamento disponível']]);
   const finish=kind==='processing'?'Concluir processamento':'Anexar e verificar no backend';
   const failure=kind==='processing'?'Registrar falha de processamento':'Registrar falha de anexação';
+  if(kind==='nexus'){
+   node(failure).parameters.jsonBody="={{ ({action:\"task_result\",payload:{delivery_id:$(\"Tarefa disponível\").item.json.id,lease_token:$(\"Tarefa disponível\").item.json.lease_token,outcome:{status:\"failed\",error:(() => {const b=$json.error?.response?.body;const p=b&&typeof b==='object'?b:(() => {const m=String($json.error?.message||'');const i=m.indexOf('{');if(i<0)return null;try{return JSON.parse(m.slice(i));}catch{return null;} })();const msg=p&&p.code==='EXAM_DOCUMENT_ERROR'&&typeof p.error==='string'?p.error.trim().slice(0,200):'';return msg||'Anexação não confirmada; preservar pendência';})() } } }) }}";
+  }
   connect(finish,[['Preparar próxima tarefa'],...(kind==='nexus'?[[failure]]:[])]);connect(failure,[['Preparar próxima tarefa']]);
  }
  if(kind==='processing'){

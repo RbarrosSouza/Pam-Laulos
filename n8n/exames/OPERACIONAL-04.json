@@ -178,7 +178,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ ({action:\"task_result\",payload:{delivery_id:$(\"Tarefa disponível\").item.json.id,lease_token:$(\"Tarefa disponível\").item.json.lease_token,outcome:{status:\"failed\",error:\"Anexação não confirmada; preservar pendência\"} } }) }}"
+        "jsonBody": "={{ ({action:\"task_result\",payload:{delivery_id:$(\"Tarefa disponível\").item.json.id,lease_token:$(\"Tarefa disponível\").item.json.lease_token,outcome:{status:\"failed\",error:(() => {const b=$json.error?.response?.body;const p=b&&typeof b==='object'?b:(() => {const m=String($json.error?.message||'');const i=m.indexOf('{');if(i<0)return null;try{return JSON.parse(m.slice(i));}catch{return null;} })();const msg=p&&p.code==='EXAM_DOCUMENT_ERROR'&&typeof p.error==='string'?p.error.trim().slice(0,200):'';return msg||'Anexação não confirmada; preservar pendência';})() } } }) }}"
       },
       "position": [
         720,
